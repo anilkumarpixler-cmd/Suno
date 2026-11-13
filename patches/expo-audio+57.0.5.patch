@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
-index 992239b..9846c67 100644
+index 992239b..91e3d32 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
 @@ -43,13 +43,16 @@ import kotlinx.coroutines.runBlocking
@@ -87,7 +87,17 @@ index 992239b..9846c67 100644
            players[player.id] = player
            player
          }
-@@ -684,11 +699,7 @@ class AudioModule : Module() {
+@@ -482,6 +497,9 @@ class AudioModule : Module() {
+ 
+       Function("pause") { player: AudioPlayer ->
+         runOnMain {
++          // Suno: the app paused it, so a "resume after an interruption" (a call, a voice note)
++          // still pending must not start it again when the audio comes back.
++          player.isPaused = false
+           player.ref.pause()
+         }
+       }
+@@ -684,11 +702,7 @@ class AudioModule : Module() {
              }
            }
            playlist.loadInitialPlaylist()
@@ -135,3 +145,76 @@ index c76a9fd..7a8bd6b 100644
      }
      .build(),
    appContext = appContext,
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioUtils.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioUtils.kt
+index dca91c3..9cacf6c 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioUtils.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioUtils.kt
+@@ -1,8 +1,14 @@
+ package expo.modules.audio
+ 
+ import android.content.Context
++import android.content.Intent
+ import android.media.AudioDeviceInfo
+ import android.os.Bundle
++import android.util.Log
++import androidx.annotation.OptIn
++import androidx.media3.common.ForwardingPlayer
++import androidx.media3.common.Player
++import androidx.media3.common.util.UnstableApi
+ import androidx.media3.exoplayer.ExoPlayer
+ import androidx.media3.session.MediaSession
+ import java.io.File
+@@ -31,8 +37,52 @@ fun getMapFromDeviceInfo(deviceInfo: AudioDeviceInfo): Bundle {
+   return map
+ }
+ 
++@OptIn(UnstableApi::class)
+ fun buildBasicMediaSession(context: Context, player: ExoPlayer): MediaSession {
+-  return MediaSession.Builder(context, player)
++  return MediaSession.Builder(context, StoryKeysPlayer(context, player))
+     .setId("ExpoAudioBasicMediaSession_${player.hashCode()}")
+     .build()
+ }
++
++// Suno: Bluetooth / headset next and previous can reach this session instead of Suno's own one.
++// The player only holds the part of the story playing now, so next did nothing and previous
++// restarted that part. This session stays as it is; only next / previous are handed to Suno's
++// media session module (an in-app broadcast), which plays the next / previous story.
++private const val SUNO_KEY_RECEIVER = "expo.modules.sunomediasession.SunoMediaButtonReceiver"
++private const val SUNO_ACTION_NEXT = "expo.modules.sunomediasession.SESSION_NEXT"
++private const val SUNO_ACTION_PREVIOUS = "expo.modules.sunomediasession.SESSION_PREVIOUS"
++
++@OptIn(UnstableApi::class)
++private class StoryKeysPlayer(
++  private val context: Context,
++  player: Player
++) : ForwardingPlayer(player) {
++  private val storyCommands = listOf(
++    Player.COMMAND_SEEK_TO_NEXT,
++    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
++    Player.COMMAND_SEEK_TO_PREVIOUS,
++    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
++  )
++
++  // Advertised, so Bluetooth next / previous aren't rejected before they arrive.
++  override fun getAvailableCommands(): Player.Commands =
++    super.getAvailableCommands().buildUpon().addAll(*storyCommands.toIntArray()).build()
++
++  override fun isCommandAvailable(command: Int): Boolean =
++    command in storyCommands || super.isCommandAvailable(command)
++
++  override fun seekToNext() = sendToSuno(SUNO_ACTION_NEXT)
++  override fun seekToNextMediaItem() = sendToSuno(SUNO_ACTION_NEXT)
++  override fun seekToPrevious() = sendToSuno(SUNO_ACTION_PREVIOUS)
++  override fun seekToPreviousMediaItem() = sendToSuno(SUNO_ACTION_PREVIOUS)
++
++  private fun sendToSuno(action: String) {
++    try {
++      context.sendBroadcast(
++        Intent(action).setClassName(context.packageName, SUNO_KEY_RECEIVER)
++      )
++    } catch (e: Exception) {
++      Log.w("ExpoAudio", "Could not hand $action to Suno", e)
++    }
++  }
++}

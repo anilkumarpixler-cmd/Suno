@@ -1,0 +1,380 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TextInputProps,
+  View,
+} from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  FadeIn,
+  interpolateColor,
+  Keyframe,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { borderRadius, buildPalette, spacing, theme, ThemeColors } from '../../Theme/Index';
+import { useAppTheme } from '../../Theme/ThemeProvider';
+
+/**
+ * Login / Signup colours: always Suno's default purple. Only light / dark follows the app's
+ * Appearance setting; the theme colour chosen there does not change these pages.
+ */
+export const useAuthPalette = () => {
+  const { scheme } = useAppTheme();
+  return useMemo(() => {
+    const palette = buildPalette(scheme, 'purple');
+    return { ...palette, scheme, styles: StyleSheet.create(makeStyles(palette.colors)) };
+  }, [scheme]);
+};
+
+/** Soft ease-out (CSS "ease"-like): starts gently and settles slowly, so nothing pops. */
+const smoothEase = Easing.bezierFn(0.25, 0.1, 0.25, 1);
+
+/** The form card comes in as one block: it fades in while rising a little and growing to full
+ * size. Small movement over a longer time, no bounce. */
+const cardEnter = new Keyframe({
+  0: { opacity: 0, transform: [{ translateY: 12 }, { scale: 0.97 }] },
+  100: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }], easing: smoothEase },
+})
+  .delay(80)
+  .duration(700);
+
+/** Logo, title and subtitle: a plain fade, no movement. */
+const softFade = FadeIn.duration(600).easing(smoothEase);
+
+/** A soft circle that drifts slowly up and down behind the card. */
+const FloatingBlob: React.FC<{ color: string; size: number; style: object; durationMs: number }> = ({
+  color,
+  size,
+  style,
+  durationMs,
+}) => {
+  const reduceMotion = useReducedMotion();
+  const drift = useSharedValue(0);
+  useEffect(() => {
+    if (reduceMotion) return;
+    drift.value = withRepeat(
+      withTiming(1, { duration: durationMs, easing: Easing.inOut(Easing.sin) }),
+      -1,
+      true,
+    );
+    return () => cancelAnimation(drift);
+  }, [reduceMotion, durationMs, drift]);
+  const animated = useAnimatedStyle(() => ({
+    transform: [{ translateY: -18 * drift.value }, { scale: 1 + 0.06 * drift.value }],
+  }));
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        { position: 'absolute', width: size, height: size, borderRadius: size / 2, backgroundColor: color },
+        style,
+        animated,
+      ]}
+    />
+  );
+};
+
+/** The Suno mark: fades in, then "breathes" gently. */
+const BrandMark: React.FC = () => {
+  const { colors, styles } = useAuthPalette();
+  const reduceMotion = useReducedMotion();
+  const pulse = useSharedValue(0);
+  useEffect(() => {
+    if (reduceMotion) return;
+    pulse.value = withRepeat(
+      withTiming(1, { duration: 1800, easing: Easing.inOut(Easing.sin) }),
+      -1,
+      true,
+    );
+    return () => cancelAnimation(pulse);
+  }, [reduceMotion, pulse]);
+  const breathing = useAnimatedStyle(() => ({ transform: [{ scale: 1 + 0.05 * pulse.value }] }));
+  return (
+    <Animated.View entering={softFade} style={styles.brandWrap}>
+      <Animated.View style={[styles.brandTile, breathing]}>
+        <MaterialIcons name="auto-stories" size={34} color={colors.onPrimary} />
+      </Animated.View>
+      <Text style={styles.brandName}>Suno Stories</Text>
+    </Animated.View>
+  );
+};
+
+export const AuthScreen: React.FC<{ title: string; subtitle: string; children: React.ReactNode }> = ({
+  title,
+  subtitle,
+  children,
+}) => {
+  const { colors, gradients, styles } = useAuthPalette();
+  return (
+    <View style={styles.container}>
+      <LinearGradient colors={gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      <FloatingBlob color={colors.primary} size={220} durationMs={5200} style={styles.blobTop} />
+      <FloatingBlob color={colors.primary} size={160} durationMs={6400} style={styles.blobBottom} />
+      <SafeAreaView style={styles.safeArea}>
+        <KeyboardAvoidingView style={styles.safeArea} behavior="padding">
+          <ScrollView
+            contentContainerStyle={styles.content}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets>
+            <BrandMark />
+            <Animated.Text entering={softFade} style={styles.title}>
+              {title}
+            </Animated.Text>
+            <Animated.Text entering={softFade} style={styles.subtitle}>
+              {subtitle}
+            </Animated.Text>
+            <Animated.View entering={cardEnter} style={styles.card}>
+              {children}
+            </Animated.View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </View>
+  );
+};
+
+type AuthFieldProps = Pick<
+  TextInputProps,
+  | 'value'
+  | 'onChangeText'
+  | 'placeholder'
+  | 'keyboardType'
+  | 'autoComplete'
+  | 'textContentType'
+  | 'returnKeyType'
+  | 'onSubmitEditing'
+> & {
+  label: string;
+  icon: keyof typeof MaterialIcons.glyphMap;
+  /** Red border + message; the field shakes once when it appears. */
+  error?: string;
+  /** Password field with a show / hide button. */
+  secret?: boolean;
+};
+
+export const AuthField: React.FC<AuthFieldProps> = ({ label, icon, error, secret = false, ...input }) => {
+  const { colors, styles } = useAuthPalette();
+  const [hidden, setHidden] = useState(secret);
+  const focus = useSharedValue(0);
+  const shake = useSharedValue(0);
+  const hasError = useSharedValue(0);
+
+  useEffect(() => {
+    hasError.value = withTiming(error ? 1 : 0, { duration: 180 });
+    if (!error) return;
+    shake.value = withSequence(
+      withTiming(-8, { duration: 50 }),
+      withTiming(8, { duration: 50 }),
+      withTiming(-6, { duration: 50 }),
+      withTiming(6, { duration: 50 }),
+      withTiming(0, { duration: 50 }),
+    );
+  }, [error, hasError, shake]);
+
+  const borderStyle = useAnimatedStyle(() => {
+    const focused = interpolateColor(focus.value, [0, 1], [colors.borderLight, colors.primary]);
+    return {
+      borderColor: interpolateColor(hasError.value, [0, 1], [focused, colors.danger]),
+      transform: [{ translateX: shake.value }],
+    };
+  });
+
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <Animated.View style={[styles.inputRow, borderStyle]}>
+        <MaterialIcons name={icon} size={20} color={colors.textMuted} style={styles.inputIcon} />
+        <TextInput
+          {...input}
+          style={styles.input}
+          placeholderTextColor={colors.placeholder}
+          selectionColor={colors.primary}
+          secureTextEntry={hidden}
+          autoCapitalize="none"
+          autoCorrect={false}
+          onFocus={() => {
+            focus.value = withTiming(1, { duration: 180 });
+          }}
+          onBlur={() => {
+            focus.value = withTiming(0, { duration: 180 });
+          }}
+          accessibilityLabel={label}
+          accessibilityHint={error || undefined}
+        />
+        {secret && (
+          <Pressable
+            style={styles.eyeButton}
+            onPress={() => setHidden((value) => !value)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={hidden ? 'Show password' : 'Hide password'}>
+            <MaterialIcons name={hidden ? 'visibility' : 'visibility-off'} size={21} color={colors.textMuted} />
+          </Pressable>
+        )}
+      </Animated.View>
+      {Boolean(error) && (
+        <Animated.Text entering={FadeIn.duration(160)} style={styles.errorText} accessibilityLiveRegion="polite">
+          {error}
+        </Animated.Text>
+      )}
+    </View>
+  );
+};
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+export const AuthButton: React.FC<{
+  label: string;
+  busyLabel: string;
+  busy: boolean;
+  onPress: () => void;
+}> = ({ label, busyLabel, busy, onPress }) => {
+  const { colors, styles } = useAuthPalette();
+  const press = useSharedValue(1);
+  const pressStyle = useAnimatedStyle(() => ({ transform: [{ scale: press.value }] }));
+  return (
+    <AnimatedPressable
+      style={[styles.button, busy && styles.buttonBusy, pressStyle]}
+      onPressIn={() => {
+        press.value = withSpring(0.97, { damping: 15 });
+      }}
+      onPressOut={() => {
+        press.value = withSpring(1, { damping: 15 });
+      }}
+      onPress={onPress}
+      disabled={busy}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: busy, busy }}>
+      {busy && <ActivityIndicator color={colors.onPrimary} style={styles.spinner} />}
+      <Text style={styles.buttonText}>{busy ? busyLabel : label}</Text>
+    </AnimatedPressable>
+  );
+};
+
+/** "New here? Create an account" / "Already have an account? Log in". */
+export const AuthSwitch: React.FC<{ question: string; action: string; onPress: () => void }> = ({
+  question,
+  action,
+  onPress,
+}) => {
+  const { styles } = useAuthPalette();
+  return (
+    <View style={styles.switchRow}>
+      <Text style={styles.switchText}>{question} </Text>
+      <Pressable onPress={onPress} hitSlop={10} accessibilityRole="link" accessibilityLabel={action}>
+        <Text style={styles.switchAction}>{action}</Text>
+      </Pressable>
+    </View>
+  );
+};
+
+const makeStyles = (colors: ThemeColors) => ({
+  container: { flex: 1, backgroundColor: colors.background, overflow: 'hidden' as const },
+  safeArea: { flex: 1 },
+  blobTop: { top: -70, right: -60, opacity: 0.14 },
+  blobBottom: { bottom: -40, left: -50, opacity: 0.1 },
+  content: {
+    flexGrow: 1,
+    justifyContent: 'center' as const,
+    paddingHorizontal: 20,
+    paddingVertical: 28,
+  },
+  brandWrap: { alignItems: 'center' as const, marginBottom: 22 },
+  brandTile: {
+    width: 72,
+    height: 72,
+    borderRadius: 22,
+    backgroundColor: colors.primary,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.35,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
+  },
+  brandName: { ...theme.typography.badge, color: colors.primary, marginTop: 12, letterSpacing: 1 },
+  title: { ...theme.typography.hero, color: colors.textDark, textAlign: 'center' as const },
+  subtitle: {
+    ...theme.typography.body,
+    color: colors.textMuted,
+    textAlign: 'center' as const,
+    marginTop: 8,
+    marginBottom: 24,
+  },
+  card: {
+    backgroundColor: colors.cardBg,
+    borderColor: colors.borderLight,
+    borderRadius: borderRadius.card,
+    borderWidth: 1,
+    padding: 20,
+    shadowColor: colors.textDark,
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 4,
+  },
+  field: { marginBottom: 16 },
+  label: { ...theme.typography.badge, color: colors.textDark, marginBottom: 8 },
+  inputRow: {
+    minHeight: 52,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    backgroundColor: colors.background,
+  },
+  inputIcon: { marginLeft: 14 },
+  input: {
+    flex: 1,
+    color: colors.textDark,
+    paddingHorizontal: 10,
+    paddingVertical: 14,
+    ...theme.typography.body,
+  },
+  eyeButton: { paddingHorizontal: 14, alignSelf: 'stretch' as const, justifyContent: 'center' as const },
+  errorText: { ...theme.typography.caption, color: colors.danger, marginTop: 6 },
+  button: {
+    minHeight: 54,
+    marginTop: spacing.sm,
+    borderRadius: 16,
+    backgroundColor: colors.primary,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 5,
+  },
+  buttonBusy: { opacity: 0.75 },
+  spinner: { marginRight: 10 },
+  buttonText: { ...theme.typography.section, color: colors.onPrimary },
+  switchRow: {
+    flexDirection: 'row' as const,
+    justifyContent: 'center' as const,
+    alignItems: 'center' as const,
+    flexWrap: 'wrap' as const,
+    marginTop: 18,
+  },
+  switchText: { ...theme.typography.body, color: colors.textMuted },
+  switchAction: { ...theme.typography.section, color: colors.primary },
+});

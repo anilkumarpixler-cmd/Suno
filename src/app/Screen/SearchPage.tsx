@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+           import React, { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -20,14 +20,27 @@ import {
 /** A story's searchable text, normalized once per story list (not on every key press). */
 type SearchEntry = { story: Story; title: string; child: string; tags: string; script: string };
 
-/** Partial match ("aar" finds "Aarav"): 0 title, 1 child's name, 2 category / language,
- * 3 words in the story; null = no match. Lower ranks are listed first. */
-const matchRank = (entry: SearchEntry, query: string): number | null => {
-  if (entry.title.includes(query)) return 0;
-  if (entry.child.includes(query)) return 1;
-  if (entry.tags.includes(query)) return 2;
-  if (entry.script.includes(query)) return 3;
-  return null;
+/** A search result: lower ranks are listed first. `word` is found in the story text and shown in
+ * bold in the card's preview (none when the story matched by title, name or category). */
+type SearchMatch = { story: Story; rank: number; word?: string };
+
+/** Partial match ("aar" finds "Aarav"). The typed text as a whole: 0 title, 1 child's name,
+ * 2 category / language, 3 story text. Several words: 4 when every word is somewhere in the story,
+ * in any order ("moon aarav" finds "Aarav and the Moon"). null = no match. */
+const matchStory = (entry: SearchEntry, query: string, words: string[]): SearchMatch | null => {
+  const { story } = entry;
+  if (entry.title.includes(query)) return { story, rank: 0 };
+  if (entry.child.includes(query)) return { story, rank: 1 };
+  if (entry.tags.includes(query)) return { story, rank: 2 };
+  if (entry.script.includes(query)) return { story, rank: 3, word: query };
+  if (words.length < 2) return null;
+  const inStory = (word: string) =>
+    entry.title.includes(word) ||
+    entry.child.includes(word) ||
+    entry.tags.includes(word) ||
+    entry.script.includes(word);
+  if (!words.every(inStory)) return null;
+  return { story, rank: 4, word: words.find((word) => entry.script.includes(word)) };
 };
 
 export const SearchScreen: React.FC = () => {
@@ -60,14 +73,14 @@ export const SearchScreen: React.FC = () => {
   );
 
   const normalizedQuery = normalize(query);
+  const queryWords = normalizedQuery.split(' ').filter(Boolean);
   // Best matches first; sort is stable, so equal ranks keep the server's newest-first order.
-  const results = normalizedQuery
+  const results: { story: Story; word?: string }[] = normalizedQuery
     ? entries
-        .map((entry) => ({ story: entry.story, rank: matchRank(entry, normalizedQuery) }))
-        .filter((match): match is { story: Story; rank: number } => match.rank !== null)
+        .map((entry) => matchStory(entry, normalizedQuery, queryWords))
+        .filter((match): match is SearchMatch => match !== null)
         .sort((a, b) => a.rank - b.rank)
-        .map((match) => match.story)
-    : stories;
+    : stories.map((story) => ({ story }));
   const showHistory = !normalizedQuery && history.length > 0;
 
   // Saved on the Search key or on opening a result, not per keystroke ("a", "aa", "aar"…).
@@ -117,7 +130,7 @@ export const SearchScreen: React.FC = () => {
 
       <FlatList
         data={results}
-        keyExtractor={(story) => story.id}
+        keyExtractor={(result) => result.story.id}
         contentContainerStyle={styles.list}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -177,10 +190,11 @@ export const SearchScreen: React.FC = () => {
             </Text>
           </View>
         }
-        renderItem={({ item: story }) => (
+        renderItem={({ item: { story, word } }) => (
           <StoryCard
             story={story}
             narrator={playingNarrator}
+            highlight={word}
             onPress={() => {
               rememberQuery();
               playStory(story, true);

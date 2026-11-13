@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Header } from '@/components/Common/header';
 import { showToast } from '@/components/Common/Toast';
 import { useApp, VoicesStatus } from '@/Context/AppContext';
+import { useAuth } from '@/Context/AuthContext';
 import { ConfirmModal } from '@/modal/confirmModal';
 import { formatDays, formatTime, SleepModeSettings } from '@/services/sleepMode';
 import { accents, theme, ThemeColors } from '@/Theme/Index';
@@ -42,31 +43,37 @@ export const IconContainer: React.FC<{ icon: SettingIcon }> = ({ icon }) => {
 
 interface ProfileCardProps {
   name: string;
-  age: string;
+  /** Second line under the name (the signed-in user's email). */
+  detail: string;
   avatar: string;
   onEdit: () => void;
 }
 
-export const ProfileCard: React.FC<ProfileCardProps> = ({ name, age, avatar, onEdit }) => {
+export const ProfileCard: React.FC<ProfileCardProps> = ({ name, detail, avatar, onEdit }) => {
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
+  // The whole card opens the account page (My account).
   return (
-    <View style={styles.profileCard}>
+    <Pressable
+      style={styles.profileCard}
+      onPress={onEdit}
+      accessibilityRole="button"
+      accessibilityLabel={`${name}, open account details`}>
       <View style={styles.avatarCircle}>
         <Text style={styles.avatar}>{avatar}</Text>
       </View>
       <View style={styles.profileDetails}>
-        <Text style={styles.profileName}>hello</Text>
-        <Text style={styles.profileAge}>23</Text>
+        <Text style={styles.profileName} numberOfLines={1}>
+          {name}
+        </Text>
+        <Text style={styles.profileAge} numberOfLines={1}>
+          {detail}
+        </Text>
       </View>
-      <Pressable
-        style={styles.editButton}
-        onPress={onEdit}
-        accessibilityRole="button"
-        accessibilityLabel="Edit profile">
-        <MaterialIcons name="edit" size={22} color={colors.textDark} />
-      </Pressable>
-    </View>
+      <View style={styles.editButton}>
+        <MaterialIcons name="chevron-right" size={24} color={colors.textDark} />
+      </View>
+    </Pressable>
   );
 };
 
@@ -128,16 +135,20 @@ const familyVoicesLabel = (count: number, status: VoicesStatus) => {
 };
 
 export const ProfileScreen: React.FC = () => {
-  const { child, setCurrentScreen, sleepMode, voices, voicesStatus } = useApp();
+  const { setCurrentScreen, sleepMode, voices, voicesStatus, closePlayer } = useApp();
+  const { user, logout } = useAuth();
   const { mode, scheme, accent, colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
   const [logoutVisible, setLogoutVisible] = useState(false);
 
-  // The app has no sign-in yet: the button and its pop-up are in place for when it does.
+  // The only way out of the account: the story stops, its card goes, then Login.
   const handleLogout = () => {
     setLogoutVisible(false);
-    showToast('Logout will be available once sign-in is added.');
+    closePlayer();
+    void logout().then(() => showToast('Logged out', 'success'));
   };
+
+  const name = user?.username || 'Your account';
 
   return (
     <SafeAreaView style={styles.container}>
@@ -146,10 +157,10 @@ export const ProfileScreen: React.FC = () => {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}>
         <ProfileCard
-          name={child.name || 'Your child'}
-          age={child.age ? `${child.age} ${child.age === 1 ? 'year' : 'years'} old` : ''}
-          avatar={child.avatar || '🧒'}
-          onEdit={() => showToast('Child Profile Editing.')}
+          name={name}
+          detail={user?.email ?? ''}
+          avatar={name.charAt(0).toUpperCase()}
+          onEdit={() => setCurrentScreen('Account')}
         />
         <SectionTitle>Settings</SectionTitle>
         <SettingsCard
@@ -237,7 +248,7 @@ const makeStyles = (colors: ThemeColors) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
-  avatar: { fontSize: 27 },
+  avatar: { fontSize: 27 ,color: colors.primary,fontWeight: 'bold' as const},
   profileDetails: { flex: 1, marginLeft: 14 },
   profileName: { ...theme.typography.cardTitle, color: colors.textDark },
   profileAge: { ...theme.typography.body, color: colors.textMuted, marginTop: 4 },

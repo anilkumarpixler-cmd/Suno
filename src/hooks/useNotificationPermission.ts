@@ -12,18 +12,18 @@ const needsRuntimePermission = () => Platform.OS === 'android' && Number(Platfor
 export type NotificationPrompt = 'settings' | null;
 
 /**
- * Asks for notification permission on app start (Android 13+), so the media playback
- * notification can show. Only Android's own dialog asks (one prompt; a Suno pop-up before it
- * made users allow twice). If the user chose "Don't ask again", the caller shows a themed
+ * Asks for notification permission (Android 13+) once `enabled` (signed in, not on Login), so the
+ * media playback notification can show. Only Android's own dialog asks (one prompt; a Suno pop-up
+ * before it made users allow twice). If the user chose "Don't ask again", the caller shows a themed
  * Settings pop-up once, from the returned `prompt`.
  */
-export const useNotificationPermission = () => {
+export const useNotificationPermission = (enabled: boolean) => {
   const [prompt, setPrompt] = useState<NotificationPrompt>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
-    if (!needsRuntimePermission()) return;
+    if (!enabled || !needsRuntimePermission()) return;
     const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
 
     const run = async () => {
@@ -48,7 +48,7 @@ export const useNotificationPermission = () => {
     return () => {
       mountedRef.current = false;
     };
-  }, []);
+  }, [enabled]);
 
   const openSettings = () => {
     setPrompt(null);

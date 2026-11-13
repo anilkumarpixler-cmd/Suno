@@ -54,6 +54,9 @@ type AppContextType = {
   togglePlayPause: () => void;
   /** Pauses the story from any state (also while a cloned voice prepares); Play resumes. */
   pausePlayback: () => void;
+  /** Stops the story and closes the player and its lock-screen card (Log out). Continue
+   * listening still shows the story. */
+  closePlayer: () => void;
   seekTo: (time: number) => void;
   skipTime: (seconds: number) => void;
   /** `openPlayer` (default true): also opens Now Playing. */
@@ -108,6 +111,9 @@ const screenRoutes: Record<RootScreen, string> = {
   SleepTimer: '/Screen/SleepTimerPage',
   Appearance: '/Screen/AppearancePage',
   GenerationLoader: '/Screen/CreateStoryPage',
+  Login: '/Screen/LoginPage',
+  Signup: '/Screen/SignupPage',
+  Account: '/Screen/AccountPage',
 };
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -188,6 +194,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     playStory,
     togglePlayPause,
     pausePlayback,
+    closeStory,
     seekTo,
     skipTime,
     playNextStory,
@@ -505,6 +512,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         playFromAlbum,
         togglePlayPause,
         pausePlayback,
+        closePlayer: closeStory,
         seekTo,
         skipTime,
         playNextStory,

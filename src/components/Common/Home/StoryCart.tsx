@@ -14,6 +14,26 @@ type StoryCardProps = {
   onRemove?: () => void;
   /** Screen-reader label of the top-right ✕ (remove from Favorites, or delete on Home). */
   removeLabel?: string;
+  /** Search: a word found in the story text. The preview shows the line around it, in bold. */
+  highlight?: string;
+};
+
+/** The story text from a little before `word` ("…" when cut), so the found word is on screen. */
+const textAroundWord = (text: string, word: string) => {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const at = flat.toLowerCase().indexOf(word.toLowerCase());
+  if (at < 0) return null;
+  let start = Math.max(0, at - 40);
+  if (start > 0) {
+    // Start at a whole word, not in the middle of one.
+    const space = flat.indexOf(' ', start);
+    start = space >= 0 && space < at ? space + 1 : at;
+  }
+  return {
+    before: `${start > 0 ? '…' : ''}${flat.slice(start, at)}`,
+    word: flat.slice(at, at + word.length),
+    after: flat.slice(at + word.length),
+  };
 };
 
 export const StoryCard: React.FC<StoryCardProps> = ({
@@ -23,6 +43,7 @@ export const StoryCard: React.FC<StoryCardProps> = ({
   onPress,
   onRemove,
   removeLabel,
+  highlight,
 }) => {
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
@@ -32,6 +53,7 @@ export const StoryCard: React.FC<StoryCardProps> = ({
   // so the cut lands at the line end with "…", not mid-word.
   const preview =
     !story.description || story.script.startsWith(story.description) ? story.script : story.description;
+  const found = highlight ? textAroundWord(story.script || '', highlight) : null;
 
   return (
     <View style={[styles.card, isContinue && styles.continueCard]}>
@@ -48,7 +70,15 @@ export const StoryCard: React.FC<StoryCardProps> = ({
             {story.title}
           </Text>
           <Text style={styles.preview} numberOfLines={2}>
-            {preview}
+            {found ? (
+              <>
+                {found.before}
+                <Text style={styles.previewMatch}>{found.word}</Text>
+                {found.after}
+              </>
+            ) : (
+              preview
+            )}
           </Text>
           <Text style={styles.meta} numberOfLines={1}>
             {narratorLabel} · {story.category}
@@ -125,6 +155,7 @@ const makeStyles = (colors: ThemeColors) => ({
     overflow: 'hidden' as const,
   },
   progressFill: { height: '100%' as const, backgroundColor: colors.primary },
+  previewMatch: { fontWeight: '700' as const, color: colors.primary },
   preview: {
     ...theme.typography.caption,
     color: colors.textMuted,

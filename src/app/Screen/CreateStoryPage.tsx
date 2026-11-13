@@ -3,6 +3,7 @@ import { KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View } fr
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useApp } from '@/Context/AppContext';
+import { useAuth } from '@/Context/AuthContext';
 import { CustomDropdown } from '@/components/Common/CustomDropdown';
 import { Header } from '@/components/Common/header';
 import { borderRadius, spacing, theme, ThemeColors } from '@/Theme/Index';
@@ -66,13 +67,14 @@ type FieldErrors = {
 const HeroCard: React.FC<{ childName: string }> = ({ childName }) => {
   const styles = useThemedStyles(makeStyles);
   const { gradients } = useAppTheme();
+  const { user } = useAuth();
   return (
     <LinearGradient
       colors={[...gradients.createHero]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={styles.heroCard}>
-      <Text style={styles.heroTitle} numberOfLines={2} ellipsizeMode="tail">{`A story made just for\n${childName.trim() || 'your child'}.`}</Text>
+      <Text style={styles.heroTitle} numberOfLines={2} ellipsizeMode="tail">{`A story made just for ${user?.username}.`}</Text>
       <Text style={styles.heroDescription}>
         Choose a few details and Suno creates a{`\n`}personalized story in your chosen family
         {`\n`}voice.
@@ -136,7 +138,7 @@ export const CreateStoryScreen: React.FC = () => {
   const clearError = (field: keyof FieldErrors) =>
     setErrors((current) => (current[field] ? { ...current, [field]: undefined } : current));
 
-  const ageOptions = ['2 years', '3 years', '4 years', '5 years', '6 years'];
+  const ageOptions = ['3 years', '4 years', '5 years', '6 years', '7 years', '8 years', '9 years', '10 years', '11 years', '12 years'];
   const storyTypeOptions = STORY_TYPES.map((type) => type.label);
   const selectedNarrator = voices.find((voice) => voice.id === narratorId);
   const narratorOptions = [
@@ -377,6 +379,7 @@ const makeStyles = (colors: ThemeColors) => ({
     paddingVertical: 24,
     marginBottom: 19,
   },
+  heroGreeting: { ...theme.typography.badge, color: colors.primary, marginBottom: 8 },
   heroTitle: { color: colors.textDark, ...theme.typography.hero, marginBottom: 12 },
   heroDescription: { ...theme.typography.body, color: colors.textMuted },
   formCard: {

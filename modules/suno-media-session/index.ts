@@ -13,7 +13,13 @@ export type DeviceMediaState = {
   manageAudioFocus: boolean;
 };
 
-export type DeviceMediaCommandReason = 'focusLoss' | 'transient' | 'focusGain' | 'noisy' | 'taskRemoved';
+export type DeviceMediaCommandReason =
+  | 'focusLoss'
+  | 'transient'
+  | 'focusGain'
+  | 'noisy'
+  | 'taskRemoved'
+  | 'dismissed';
 
 export type DeviceMediaCommand =
   | { action: 'play' | 'pause' | 'stop'; reason?: DeviceMediaCommandReason }

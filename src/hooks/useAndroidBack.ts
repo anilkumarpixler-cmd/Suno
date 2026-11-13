@@ -9,7 +9,9 @@ const EXIT_WINDOW_MS = 2000;
 // Same screen as each page's own ← button. Every screen change is a router.replace, so without
 // this the first hardware Back closed the app from any screen. Voices opened as the narrator
 // picker goes back to Now Playing instead (see useAndroidBack).
-const BACK_TARGET: Record<Exclude<RootScreen, 'Home'>, RootScreen> = {
+const BACK_TARGET: Record<Exclude<RootScreen, 'Home' | 'Login'>, RootScreen> = {
+  Signup: 'Login',
+  Account: 'Profile',
   Search: 'Home',
   Voices: 'Home',
   Create: 'Home',
@@ -42,7 +44,8 @@ export const useAndroidBack = (
     if (Platform.OS !== 'android') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       const screen = screenRef.current;
-      if (screen !== 'Home') {
+      // Login is the first screen when signed out: like Home, two presses close the app.
+      if (screen !== 'Home' && screen !== 'Login') {
         navigateRef.current(screen === 'Voices' && pickerRef.current ? 'NowPlaying' : BACK_TARGET[screen]);
         return true;
       }

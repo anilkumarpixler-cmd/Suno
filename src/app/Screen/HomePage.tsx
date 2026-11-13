@@ -3,16 +3,17 @@ import { FlatList, View, ScrollView, Text, TouchableOpacity } from 'react-native
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useApp } from '@/Context/AppContext';
+import { useAuth } from '@/Context/AuthContext';
 import { Header } from '@/components/Common/header';
 import { BouncingDots } from '@/components/Common/BouncingDots';
 import { StoryCard } from '@/components/Common/Home/StoryCart';
-import { showToast } from '@/components/Common/Toast';
-import { ConfirmModal } from '@/modal/confirmModal';
 import { Category, Story } from '@/Types';
 import { STORY_TYPES } from '@/services/storySpeech';
 import { borderRadius, spacing, theme, ThemeColors } from '@/Theme/Index';
 import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { ConfirmModal } from '@/modal/confirmModal';
+import { showToast } from '@/components/Common/Toast';
 
 export const HomeScreen: React.FC = () => {
   const {
@@ -25,6 +26,7 @@ export const HomeScreen: React.FC = () => {
     deleteStory,
     storiesStatus,
   } = useApp();
+  const { user } = useAuth();
   const { gradients, colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
   const [selectedCategory, setSelectedCategory] = useState<Category>('All');
@@ -67,8 +69,17 @@ export const HomeScreen: React.FC = () => {
     <SafeAreaView style={styles.container}>
       <Header
         rightElement={
-          <TouchableOpacity style={styles.avatarBtn} onPress={() => setCurrentScreen('Profile')}>
-            <Text style={styles.avatarText}>{child.avatar}</Text>
+          <TouchableOpacity
+            style={styles.avatarBtn}
+            onPress={() => setCurrentScreen('Profile')}
+            accessibilityRole="button"
+            accessibilityLabel={user?.username ? `${user.username}, open profile` : 'Open profile'}>
+            {/* The first letter only: the whole name doesn't fit the small circle. */}
+            {user?.username ? (
+              <Text style={styles.avatarText}>{user.username.charAt(0).toUpperCase()}</Text>
+            ) : (
+              <MaterialIcons name="person" size={22} color={colors.textDark} />
+            )}
           </TouchableOpacity>
         }
       />
@@ -91,7 +102,7 @@ export const HomeScreen: React.FC = () => {
 
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>
-                {child.name ? `Stories for` : 'Your stories'}
+                {user?.username ? `Stories for ${user.username}` : 'Your stories'}
               </Text>
               <TouchableOpacity
                 accessibilityLabel="Create a story"
@@ -136,7 +147,7 @@ export const HomeScreen: React.FC = () => {
                   variant="continue"
                   narrator={playingNarrator}
                   onPress={() => playStory(continueStory, true)}
-                  onRemove={() => openDelete(continueStory)}
+                  // onRemove={() => openDelete(continueStory)}
                   removeLabel={`Delete ${continueStory.title}`}
                 />
               </View>
@@ -170,7 +181,7 @@ export const HomeScreen: React.FC = () => {
             story={story}
             narrator={playingNarrator}
             onPress={() => playStory(story, true)}
-            onRemove={() => openDelete(story)}
+           onRemove={() => openDelete(story)}
             removeLabel={`Delete ${story.title}`}
           />
         )}
@@ -201,7 +212,7 @@ const makeStyles = (colors: ThemeColors) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
-  avatarText: { fontSize: 18 },
+  avatarText: { fontSize: 17, fontWeight: '700' as const, color: colors.textDark },
   heroCard: {
     minHeight: 180,
     borderRadius: borderRadius.card,

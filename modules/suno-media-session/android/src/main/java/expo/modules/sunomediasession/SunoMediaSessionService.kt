@@ -43,6 +43,8 @@ class SunoMediaSessionService : Service() {
 
   private var artwork: Bitmap? = null
   private var isForeground = false
+  // startForegroundService() needs one startForeground(), even when the first state is paused.
+  private var promotedOnce = false
   private var focusRequest: AudioFocusRequest? = null
   private var hasFocus = false
   private var resumeOnGain = false
@@ -62,6 +64,7 @@ class SunoMediaSessionService : Service() {
       when (action) {
         CUSTOM_FORWARD -> skip(SKIP_SECONDS)
         CUSTOM_REWIND -> skip(-SKIP_SECONDS)
+        CUSTOM_CLOSE -> SunoMediaSessionController.dismissByUser()
       }
     }
   }
@@ -120,6 +123,12 @@ class SunoMediaSessionService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     // A start that lands after shutdown() reuses this instance without a new onCreate().
     SunoMediaSessionController.attach(this)
+    if (intent?.action == ACTION_CLOSE) {
+      // ✕ on the card: the story stops where it is and the card goes. No render: it would
+      // post the card again before the shutdown runs.
+      SunoMediaSessionController.dismissByUser()
+      return START_NOT_STICKY
+    }
     when (intent?.action) {
       ACTION_PLAY -> command(COMMAND_PLAY)
       ACTION_PAUSE -> command(COMMAND_PAUSE)
@@ -144,6 +153,9 @@ class SunoMediaSessionService : Service() {
 
   override fun onDestroy() {
     releaseAudioHooks()
+    // A paused card is no longer tied to the foreground service: remove it with the service, so
+    // no card is left whose buttons have no session behind them.
+    notificationManager.cancel(NOTIFICATION_ID)
     session.isActive = false
     session.release()
     SunoMediaSessionController.detach(this)
@@ -183,10 +195,18 @@ class SunoMediaSessionService : Service() {
     }
 
     val notification = buildNotification(state)
-    if (isForeground) {
-      notificationManager.notify(NOTIFICATION_ID, notification)
+    if (state.playing) {
+      if (isForeground) {
+        notificationManager.notify(NOTIFICATION_ID, notification)
+      } else {
+        promoteToForeground(notification)
+      }
     } else {
-      promoteToForeground(notification)
+      if (!promotedOnce) promoteToForeground(notification)
+      // Paused: no longer a foreground service, so the card can be swiped away (lock screen and
+      // notification shade); the swipe stops the story through the delete intent.
+      if (isForeground) leaveForeground()
+      notificationManager.notify(NOTIFICATION_ID, notification)
     }
   }
 
@@ -199,8 +219,21 @@ class SunoMediaSessionService : Service() {
       @Suppress("DEPRECATION")
       stopForeground(true)
     }
+    // A paused card is detached from the service, so stopForeground() alone leaves it up.
+    notificationManager.cancel(NOTIFICATION_ID)
     isForeground = false
+    promotedOnce = false
     stopSelf()
+  }
+
+  private fun leaveForeground() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      stopForeground(STOP_FOREGROUND_DETACH)
+    } else {
+      @Suppress("DEPRECATION")
+      stopForeground(false)
+    }
+    isForeground = false
   }
 
   private fun command(action: String, extras: Map<String, Any?> = emptyMap()) {
@@ -220,8 +253,9 @@ class SunoMediaSessionService : Service() {
       PlaybackState.ACTION_SKIP_TO_NEXT or
       PlaybackState.ACTION_SKIP_TO_PREVIOUS
 
-    // Android 13+ builds the card from this: previous / play-pause / next, then the ±10 s
-    // custom actions in the two extra slots.
+    // Android 13+ builds the card from this: previous / play-pause / next, then the two extra
+    // slots: back 10 s and ✕ Close (last, so it is the rightmost button). Android places the
+    // buttons itself; the card's top-right corner is its own output switcher.
     return PlaybackState.Builder()
       .setActions(actions)
       .setState(
@@ -234,7 +268,7 @@ class SunoMediaSessionService : Service() {
         PlaybackState.CustomAction.Builder(CUSTOM_REWIND, "Back $SKIP_SECONDS seconds", R.drawable.suno_media_rewind).build()
       )
       .addCustomAction(
-        PlaybackState.CustomAction.Builder(CUSTOM_FORWARD, "Forward $SKIP_SECONDS seconds", R.drawable.suno_media_forward).build()
+        PlaybackState.CustomAction.Builder(CUSTOM_CLOSE, "Close", R.drawable.suno_media_close).build()
       )
       .build()
   }
@@ -257,17 +291,20 @@ class SunoMediaSessionService : Service() {
       .setCategory(Notification.CATEGORY_TRANSPORT)
       .setShowWhen(false)
       .setOnlyAlertOnce(true)
-      .setOngoing(true)
+      // Playing: the card stays. Paused: it can be swiped away, which stops the story.
+      .setOngoing(state.playing)
+      .setDeleteIntent(buildDismissIntent())
       .addAction(notificationAction(R.drawable.suno_media_previous, "Previous story", ACTION_PREVIOUS))
       .addAction(notificationAction(R.drawable.suno_media_rewind, "Back $SKIP_SECONDS seconds", ACTION_REWIND))
       .addAction(playPause)
-      .addAction(notificationAction(R.drawable.suno_media_forward, "Forward $SKIP_SECONDS seconds", ACTION_FORWARD))
       .addAction(notificationAction(R.drawable.suno_media_next, "Next story", ACTION_NEXT))
+      // Last, so it is the rightmost button: stops the story (kept where it is) and closes the card.
+      .addAction(notificationAction(R.drawable.suno_media_close, "Close", ACTION_CLOSE))
       .setStyle(
         Notification.MediaStyle()
           .setMediaSession(session.sessionToken)
           // Android 12 and older collapsed card: previous, play/pause, next.
-          .setShowActionsInCompactView(0, 2, 4)
+          .setShowActionsInCompactView(0, 2, 3)
       )
       .build()
   }
@@ -299,6 +336,16 @@ class SunoMediaSessionService : Service() {
     return Notification.Action.Builder(Icon.createWithResource(this, icon), title, pendingIntent).build()
   }
 
+  // A broadcast, not a service start: Android may refuse to start a service for a swipe while the
+  // app is in the background, but an in-app receiver always runs.
+  private fun buildDismissIntent(): PendingIntent =
+    PendingIntent.getBroadcast(
+      this,
+      ACTION_DISMISS.hashCode(),
+      Intent(this, SunoMediaDismissReceiver::class.java).setAction(ACTION_DISMISS),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
   private fun buildContentIntent(): PendingIntent? {
     val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return null
     return PendingIntent.getActivity(
@@ -317,8 +364,11 @@ class SunoMediaSessionService : Service() {
         startForeground(NOTIFICATION_ID, notification)
       }
       isForeground = true
+      promotedOnce = true
     } catch (e: Exception) {
+      // Android 12+ can refuse this in the background: still show the current state.
       Log.w(TAG, "Could not promote the media session service to foreground", e)
+      notificationManager.notify(NOTIFICATION_ID, notification)
     }
   }
 
@@ -416,9 +466,12 @@ class SunoMediaSessionService : Service() {
     private const val ACTION_REWIND = "expo.modules.sunomediasession.REWIND"
     private const val ACTION_NEXT = "expo.modules.sunomediasession.NEXT"
     private const val ACTION_PREVIOUS = "expo.modules.sunomediasession.PREVIOUS"
+    internal const val ACTION_DISMISS = "expo.modules.sunomediasession.DISMISS"
+    private const val ACTION_CLOSE = "expo.modules.sunomediasession.CLOSE"
 
     private const val CUSTOM_FORWARD = "forward10"
     private const val CUSTOM_REWIND = "rewind10"
+    private const val CUSTOM_CLOSE = "close"
 
     private const val COMMAND_PLAY = "play"
     private const val COMMAND_PAUSE = "pause"

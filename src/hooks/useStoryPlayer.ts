@@ -818,6 +818,8 @@ export const useStoryPlayer = ({
     const isSame = storyRef.current?.id === story.id;
     if (isSame && openPlayer && playbackSourceRef.current !== 'idle') {
       setCurrentScreen('NowPlaying');
+      // Paused: a story card plays it again from where it is (same as ▶ on Now Playing).
+      if (autoPlay && !shouldPlayRef.current) void togglePlayPause();
       return;
     }
     if (autoPlay && blockedBySleepMode()) return;
@@ -1091,6 +1093,15 @@ export const useStoryPlayer = ({
   };
 
   pausePlaybackRef.current = pausePlayback;
+
+  /** Stops the story and closes the player (Log out): idle (no lock-screen card), nothing loaded,
+   * so the next tap on any story starts it fresh. */
+  const closeStory = () => {
+    pausePlayback();
+    haltSpeech();
+    storyRef.current = null;
+    setActiveStory(null);
+  };
 
   // One place for every way a story starts (Play, auto-next, repeat, card, headset).
   useEffect(() => {
@@ -1477,6 +1488,7 @@ export const useStoryPlayer = ({
     playStory,
     togglePlayPause,
     pausePlayback,
+    closeStory,
     seekTo,
     skipTime,
     playNextStory,

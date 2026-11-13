@@ -42,8 +42,16 @@ internal object SunoMediaSessionController {
   @Volatile
   var commandSink: CommandSink? = null
 
+  // The user swiped the card away: paused states still on their way from JS must not bring it
+  // back. The next Play shows it again.
+  private var dismissed = false
+
   fun update(context: Context, next: SessionState) {
     mainHandler.post {
+      if (dismissed) {
+        if (!next.playing) return@post
+        dismissed = false
+      }
       state = next
       val service = serviceRef?.get()
       if (service != null) {
@@ -56,13 +64,30 @@ internal object SunoMediaSessionController {
 
   fun stop() {
     mainHandler.post {
+      dismissed = false
       state = null
+      serviceRef?.get()?.shutdown()
+    }
+  }
+
+  /** The paused card was swiped away: the story stops where it is (JS keeps its position). */
+  fun dismissByUser() {
+    mainHandler.post {
+      dismissed = true
+      state = null
+      dispatch("stop", mapOf("reason" to "dismissed"))
+      // Also drops the "resume after an interruption" focus hold, so the story stays paused.
       serviceRef?.get()?.shutdown()
     }
   }
 
   fun dispatch(action: String, extras: Map<String, Any?> = emptyMap()) {
     commandSink?.invoke(mapOf<String, Any?>("action" to action) + extras)
+  }
+
+  /** A command from outside the service (expo-audio's session), in the same order as the rest. */
+  fun dispatchFromMain(action: String) {
+    mainHandler.post { dispatch(action) }
   }
 
   internal fun attach(service: SunoMediaSessionService) {

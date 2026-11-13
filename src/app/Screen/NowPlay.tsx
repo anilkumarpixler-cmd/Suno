@@ -118,6 +118,7 @@ export const NowPlayingScreen: React.FC = () => {
       onPanResponderMove: (event) => track(event.nativeEvent.pageX),
       onPanResponderRelease: release,
       onPanResponderTerminate: release,
+      
     });
   },[]);
 
@@ -136,19 +137,19 @@ export const NowPlayingScreen: React.FC = () => {
   };
 
   // The story as text: its audio lives on the PC's local server, so a link wouldn't open elsewhere.
-  const handleShare = async () => {
-    setMenuOpen(false);
-    const forChild = activeStory.childName ? `A story for ${activeStory.childName}\n\n` : '';
-    try {
-      // Closing the share sheet resolves too (dismissedAction): only a real failure shows a toast.
-      await Share.share({
-        title: activeStory.title,
-        message: `${activeStory.title}\n${forChild}\n${activeStory.script}\n\nShared from Suno Stories`,
-      });
-    } catch {
-      showToast('Could not share this story', 'error');
-    }
-  };
+  // const handleShare = async () => {
+  //   setMenuOpen(false);
+  //   const forChild = activeStory.childName ? `A story for ${activeStory.childName}\n\n` : '';
+  //   try {
+  //     // Closing the share sheet resolves too (dismissedAction): only a real failure shows a toast.
+  //     await Share.share({
+  //       title: activeStory.title,
+  //       message: `${activeStory.title}\n${forChild}\n${activeStory.script}\n\nShared from Suno Stories`,
+  //     });
+  //   } catch {
+  //     showToast('Could not share this story', 'error');
+  //   }
+  // };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -215,13 +216,13 @@ export const NowPlayingScreen: React.FC = () => {
         showsVerticalScrollIndicator={false}
         onScrollBeginDrag={() => setMenuOpen(false)}>
         <View style={styles.playerCard}>
-          <TouchableOpacity
+          {/* <TouchableOpacity
             style={styles.shareBtn}
             onPress={handleShare}
             accessibilityRole="button"
             accessibilityLabel={`Share ${activeStory.title}`}>
             <MaterialIcons name="share" size={22} color={colors.playerText} />
-          </TouchableOpacity>
+          </TouchableOpacity> */}
 
           <TouchableOpacity
             style={styles.heartBtn}

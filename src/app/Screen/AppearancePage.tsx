@@ -67,7 +67,7 @@ export const AppearanceScreen: React.FC = () => {
           </LinearGradient>
           <View style={styles.previewStory}>
             <View style={styles.previewArt}>
-              <Text style={styles.previewEmoji}>🌙</Text>
+              <MaterialIcons name="bedtime" size={20} color={colors.primary} />
             </View>
             <View style={styles.previewStoryText}>
               <Text style={styles.previewStoryTitle} numberOfLines={1}>
@@ -116,7 +116,7 @@ export const AppearanceScreen: React.FC = () => {
                   )}
                   {selected && (
                     <View style={styles.selectedIndicator}>
-                      <Text style={styles.check}>✓</Text>
+                      <MaterialIcons name="check" size={16} color={colors.onPrimary} />
                     </View>
                   )}
                 </View>
@@ -161,7 +161,7 @@ export const AppearanceScreen: React.FC = () => {
                     { backgroundColor: accents[name][scheme].colors.primary },
                     selected && styles.swatchSelected,
                   ]}>
-                  {selected && <Text style={styles.check}>✓</Text>}
+                  {selected && <MaterialIcons name="check" size={20} color={colors.onPrimary} />}
                 </View>
                 <Text style={[styles.swatchLabel, selected && styles.swatchLabelSelected]}>
                   {label}
@@ -227,7 +227,6 @@ const makeStyles = (colors: ThemeColors) => ({
     justifyContent: 'center' as const,
     marginRight: 10,
   },
-  previewEmoji: { fontSize: 20 },
   previewStoryText: { flex: 1, minWidth: 0 },
   previewStoryTitle: { ...theme.typography.section, fontSize: 15, color: colors.textDark },
   previewStoryMeta: { ...theme.typography.caption, color: colors.textMuted, marginTop: 2 },
@@ -297,7 +296,6 @@ const makeStyles = (colors: ThemeColors) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
-  check: { color: colors.onPrimary, fontSize: 14, fontWeight: '800' as const },
   swatchCard: {
     paddingVertical: 18,
     paddingHorizontal: 8,

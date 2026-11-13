@@ -89,4 +89,7 @@ export type RootScreen =
   | 'Albums'
   | 'SleepTimer'
   | 'Appearance'
-  | 'GenerationLoader';
+  | 'GenerationLoader'
+  | 'Login'
+  | 'Signup'
+  | 'Account';

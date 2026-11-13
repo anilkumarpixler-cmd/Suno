@@ -5,5 +5,13 @@
       android:name=".SunoMediaSessionService"
       android:exported="false"
       android:foregroundServiceType="mediaPlayback" />
+    <!-- The paused story card was swiped away. -->
+    <receiver
+      android:name=".SunoMediaDismissReceiver"
+      android:exported="false" />
+    <!-- Next / previous that reached expo-audio's media session (Bluetooth, headset). -->
+    <receiver
+      android:name=".SunoMediaButtonReceiver"
+      android:exported="false" />
   </application>
 </manifest>
