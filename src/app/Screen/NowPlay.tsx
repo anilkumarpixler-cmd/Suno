@@ -50,6 +50,9 @@ export const NowPlayingScreen: React.FC = () => {
     setPlaybackSpeed,
     isRepeat,
     toggleRepeat,
+    isShuffle,
+    toggleShuffle,
+    shuffleOrder,
     activeAlbum,
     sleepMode,
     stories,
@@ -124,7 +127,18 @@ export const NowPlayingScreen: React.FC = () => {
     ? stories.filter((story) => storyLanguage(story) === activeAlbum)
     : stories;
   const playingIndex = playingList.findIndex((story) => story.id === activeStory.id);
-  const upNext = playingIndex >= 0 ? playingList.slice(playingIndex + 1, playingIndex + 21) : [];
+  // Shuffle on: the rest of the random round, in the order it will play.
+  const shuffledIndex = isShuffle ? shuffleOrder.indexOf(activeStory.id) : -1;
+  const upNext =
+    shuffledIndex >= 0
+      ? shuffleOrder
+          .slice(shuffledIndex + 1)
+          .map((id) => playingList.find((story) => story.id === id))
+          .filter((story): story is NonNullable<typeof story> => story !== undefined)
+          .slice(0, 20)
+      : playingIndex >= 0
+        ? playingList.slice(playingIndex + 1, playingIndex + 21)
+        : [];
   const shownTime = dragTime ?? currentTime;
   const progressPct = Math.min(100, Math.max(0, (shownTime / duration) * 100));
 
@@ -198,6 +212,10 @@ export const NowPlayingScreen: React.FC = () => {
         }}
         onShare={() => void handleShare()}
         upNext={upNext}
+        isRepeat={isRepeat}
+        isShuffle={isShuffle}
+        onToggleRepeat={toggleRepeat}
+        onToggleShuffle={toggleShuffle}
         onPlayStory={(story) => {
           closeMenu();
           // Stays in the album being played, like Next.
@@ -524,8 +542,7 @@ const makeStyles = (colors: ThemeColors) => ({
     height: 44,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
-  },
-  mainPlayBtn: {
+  },  mainPlayBtn: {
     width: 72,
     height: 72,
     borderRadius: 36,

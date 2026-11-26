@@ -118,6 +118,7 @@ export const FamilyVoicesScreen: React.FC = () => {
   const {
     voices,
     voicesStatus,
+    connection,
     defaultNarratorId,
     setDefaultVoice,
     setCurrentScreen,
@@ -363,9 +364,13 @@ export const FamilyVoicesScreen: React.FC = () => {
         )}
 
         {noMatches && (
-          <View style={styles.voiceCard}>
-            <Text style={styles.voiceName}>{`No voices named "${query.trim()}"`}</Text>
-            <Text style={styles.metaText}>Try a different name.</Text>
+          <View style={styles.stateBox}>
+            {/* Watermark (as on Search): faded "search, no result". */}
+            <View style={styles.watermark} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+              <MaterialIcons name="search-off" size={88} color={colors.textMuted} />
+            </View>
+            <Text style={[styles.voiceName, styles.stateText]}>{`No voices named "${query.trim()}"`}</Text>
+            <Text style={[styles.metaText, styles.stateText]}>Try a different name.</Text>
           </View>
         )}
 
@@ -381,17 +386,38 @@ export const FamilyVoicesScreen: React.FC = () => {
         ))}
 
         {visibleVoices.length === 0 && (
-          <View style={styles.voiceCard}>
+          // Centred in the space between the list and "Add family voice" (as the other pages).
+          <View style={styles.stateBox}>
             {/* No Retry: the app reconnects on its own once the server is back. */}
             {voicesStatus === 'offline' ? (
               <>
-                <Text style={styles.voiceName}>Server not connected</Text>
-                <Text style={styles.metaText}>Your family voices will appear once it's back.</Text>
+                {/* Watermark (as on Home), faded: no Wi-Fi / data, or the server not answering. */}
+                <View style={styles.watermark} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                  <MaterialIcons
+                    name={connection === 'noNetwork' ? 'wifi-off' : 'cloud-off'}
+                    size={88}
+                    color={colors.textMuted}
+                  />
+                </View>
+                <Text style={[styles.voiceName, styles.stateText]}>
+                  {connection === 'noNetwork' ? 'No network connection' : 'Server not connected'}
+                </Text>
+                <Text style={[styles.metaText, styles.stateText]}>
+                  {connection === 'noNetwork'
+                    ? 'Check your Wi-Fi or mobile data.'
+                    : "Your family voices will appear once it's back."}
+                </Text>
               </>
             ) : voicesStatus === 'loading' ? (
               <BouncingDots accessibilityLabel="Loading voices" />
             ) : (
-              <Text style={styles.metaText}>No voices yet. Tap + to record one.</Text>
+              <>
+                {/* Watermark (as on Home's empty list): a faded microphone. */}
+                <View style={styles.watermark} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                  <MaterialIcons name="mic" size={88} color={colors.textMuted} />
+                </View>
+                <Text style={[styles.metaText, styles.stateText]}>No voices yet. Tap + to record one.</Text>
+              </>
             )}
           </View>
         )}
@@ -449,7 +475,8 @@ const makeStyles = (colors: ThemeColors) => ({
     zIndex: 1,
   },
   // Extra bottom space so the last button clears the mini player.
-  content: { paddingHorizontal: 19, paddingTop: 28 },
+  // flexGrow: an empty / offline message can fill the rest of the screen and centre in it.
+  content: { paddingHorizontal: 19, paddingTop: 28, flexGrow: 1 },
   heroCard: {
     height: 170,
     borderRadius: 28,
@@ -515,6 +542,17 @@ const makeStyles = (colors: ThemeColors) => ({
   voiceDetails: { flex: 1 },
   voiceName: { ...theme.typography.cardTitle, color: colors.textDark },
   metaText: { ...theme.typography.body, color: colors.textMuted, marginTop: 4 },
+  // Empty / offline / no match: no card, centred in the free space (the page grows to the screen),
+  // with a faded watermark (as on Home / Search / Favorites).
+  stateBox: {
+    flex: 1,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    paddingVertical: 32,
+    paddingHorizontal: spacing.md,
+  },
+  stateText: { textAlign: 'center' as const },
+  watermark: { opacity: 0.25, marginBottom: 12, alignItems: 'center' as const },
   // The green tick is the Expo icon itself (check-circle), no drawn circle behind it.
   defaultStatus: {
     alignItems: 'center' as const,

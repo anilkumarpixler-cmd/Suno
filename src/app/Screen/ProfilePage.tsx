@@ -3,9 +3,8 @@ import React, { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ActiveDot } from '@/components/Common/ActiveDot';
-import { Header } from '@/components/Common/header';
-import { useApp, VoicesStatus } from '@/Context/AppContext';
+import { ActiveDot } from '@/components/Common/ActiveDot';import { Header } from '@/components/Common/header';
+import { ConnectionState, useApp, VoicesStatus } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
 import { APP_VERSION } from '@/constants/appInfo';
 import { useAccountSwitcher } from '@/hooks/useAccountSwitcher';
@@ -151,16 +150,18 @@ const sleepModeLabel = (settings: SleepModeSettings) =>
     : 'Off';
 
 /** Live count, e.g. "2 voices"; no "0 voices" while the list is still loading or the server is down. */
-const familyVoicesLabel = (count: number, status: VoicesStatus) => {
+const familyVoicesLabel = (count: number, status: VoicesStatus, connection: ConnectionState) => {
   if (status === 'loading' && count === 0) return 'Loading…';
-  if (status === 'offline' && count === 0) return 'Server not connected';
+  if (status === 'offline' && count === 0) {
+    return connection === 'noNetwork' ? 'No network connection' : 'Server not connected';
+  }
   return `${count} ${count === 1 ? 'voice' : 'voices'}`;
 };
 
 export const ProfileScreen: React.FC = () => {
   // Ends above the floating mini player while it shows, else a small gap.
   const bottomSpace = useContentBottomSpace();
-  const { setCurrentScreen, sleepMode, voices, voicesStatus } = useApp();
+  const { setCurrentScreen, sleepMode, voices, voicesStatus, connection } = useApp();
   const { user, accounts } = useAuth();
   // Switching is a long press on the Home avatar; Profile adds an account and logs out of one
   // (the same Log out as My account).
@@ -203,7 +204,7 @@ export const ProfileScreen: React.FC = () => {
               setting.id === 'sleepTimer'
                 ? sleepModeLabel(sleepMode)
                 : setting.id === 'familyVoices'
-                  ? familyVoicesLabel(voices.length, voicesStatus)
+                  ? familyVoicesLabel(voices.length, voicesStatus, connection)
                   : setting.subtitle
             }
             icon={setting.icon}

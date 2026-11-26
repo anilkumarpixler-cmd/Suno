@@ -64,6 +64,16 @@ export const STORY_AUDIO_MODE: Partial<AudioMode> = {
   interruptionMode: 'doNotMix',
 };
 
+/** A copy in random order (Fisher–Yates: every order equally likely). */
+const shuffled = <T,>(items: T[]): T[] => {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+};
+
 const SPEED_STORAGE_KEY = '@suno_playback_speed';
 // Global narrator for every story; '' / missing means System Voice (device TTS).
 const DEFAULT_NARRATOR_STORAGE_KEY = '@suno_default_narrator_id';
@@ -176,6 +186,10 @@ export const useStoryPlayer = ({
   const [playbackSource, setPlaybackSource] = useState<PlaybackSource>('idle');
   const [playbackSpeed, setPlaybackSpeedState] = useState<PlaybackSpeed>(1);
   const [isRepeat, setIsRepeat] = useState(false);
+  // Shuffle: the list plays in a random order, every story once before any comes again.
+  const [isShuffle, setIsShuffle] = useState(false);
+  // That order (story ids); shown as Up next in Now Playing's ⋮ menu.
+  const [shuffleOrder, setShuffleOrderState] = useState<string[]>([]);
   const [defaultNarratorId, setDefaultNarratorIdState] = useState('');
   // True from the first server track until playback goes idle / falls back to device speech.
   const [hasServerSession, setHasServerSession] = useState(false);
@@ -199,6 +213,8 @@ export const useStoryPlayer = ({
   // Ref, not state: a narrator change restarts speech in the same tick, before a re-render.
   const defaultNarratorIdRef = useRef('');
   const isRepeatRef = useRef(false);
+  const isShuffleRef = useRef(false);
+  const shuffleOrderRef = useRef<string[]>([]);
   const storiesRef = useRef(stories);
   const endingRef = useRef(false);
   // Pending repeat / auto-next while the finished story's end time is on screen.
@@ -405,7 +421,9 @@ export const useStoryPlayer = ({
     const list = storiesRef.current;
     const index = list.findIndex((item) => item.id === story.id);
     if (index < 0 || list.length < 2) return;
-    const next = list[(index + 1) % list.length];
+    // Shuffle: the next one in the random order (none at its end: the next round isn't drawn yet).
+    const next = isShuffleRef.current ? shuffledNext(story.id) : list[(index + 1) % list.length];
+    if (!next) return;
     if (narratorId) {
       prefetchStory({ text: storyText(next), language: resolveLanguage(next), voiceId: narratorId });
     } else {
@@ -1057,11 +1075,59 @@ export const useStoryPlayer = ({
     seekTo(currentTimeRef.current + seconds);
   };
 
+  const setShuffleOrder = (order: string[]) => {
+    shuffleOrderRef.current = order;
+    setShuffleOrderState(order);
+  };
+
+  /** The shuffled order for the list being played, with `currentId` in it. A new / deleted story
+   * (or another album) keeps the order of the stories still there; new ones go in at random
+   * places after the current one. */
+  const syncShuffleOrder = (currentId: string) => {
+    const ids = storiesRef.current.map((story) => story.id);
+    const present = new Set(ids);
+    let order = shuffleOrderRef.current.filter((id) => present.has(id));
+    if (!order.includes(currentId)) order = [currentId, ...shuffled(ids.filter((id) => id !== currentId))];
+    const known = new Set(order);
+    const added = ids.filter((id) => !known.has(id));
+    if (added.length > 0) {
+      const at = order.indexOf(currentId) + 1;
+      const rest = shuffled([...order.slice(at), ...added]);
+      order = [...order.slice(0, at), ...rest];
+    }
+    if (order.join() !== shuffleOrderRef.current.join()) setShuffleOrder(order);
+    return order;
+  };
+
+  /** The story after `currentId` in the shuffled order; none once the round is over. */
+  const shuffledNext = (currentId: string): Story | undefined => {
+    const order = syncShuffleOrder(currentId);
+    const nextId = order[order.indexOf(currentId) + 1];
+    return nextId ? storiesRef.current.find((story) => story.id === nextId) : undefined;
+  };
+
   const playNextStory = (openPlayer = true) => {
     const list = storiesRef.current;
     const current = storyRef.current;
     if (!current || list.length === 0) return false;
     if (__DEV__) console.log('[PLAYLIST] Story finished:', current.title);
+    if (isShuffleRef.current) {
+      const next = shuffledNext(current.id);
+      if (next) {
+        playStory(next, true, openPlayer, true);
+        return true;
+      }
+      // Every story played once: a new random round (not starting with the one just heard).
+      if (blockedBySleepMode()) return false;
+      const others = shuffled(list.map((story) => story.id).filter((id) => id !== current.id));
+      const order = list.length > 1 ? [...others, current.id] : [current.id];
+      setShuffleOrder(order);
+      const first = list.find((story) => story.id === order[0]);
+      if (!first) return false;
+      resetPlaylistState();
+      playStory(first, true, openPlayer, true);
+      return true;
+    }
     const index = list.findIndex((story) => story.id === current.id);
     const nextIndex = index + 1;
 
@@ -1099,6 +1165,16 @@ export const useStoryPlayer = ({
         return;
       }
       speakRemaining(activeStory, 0);
+      return;
+    }
+
+    // Shuffle: back to the story played before it in the random order.
+    if (isShuffleRef.current) {
+      const order = syncShuffleOrder(activeStory.id);
+      const index = order.indexOf(activeStory.id);
+      const previousId = order[(index - 1 + order.length) % order.length];
+      const previous = stories.find((story) => story.id === previousId);
+      if (previous) playStory(previous, true, openPlayer);
       return;
     }
 
@@ -1280,6 +1356,20 @@ export const useStoryPlayer = ({
       isRepeatRef.current = next;
       return next;
     });
+  };
+
+  /** On: a new random order of the list, starting with the story playing now. Off: the list order
+   * again (Next goes on after the current story's place in it). */
+  const toggleShuffle = () => {
+    const next = !isShuffleRef.current;
+    isShuffleRef.current = next;
+    setIsShuffle(next);
+    const current = storyRef.current;
+    if (next && current) {
+      setShuffleOrder([current.id, ...shuffled(storiesRef.current.map((story) => story.id).filter((id) => id !== current.id))]);
+    } else {
+      setShuffleOrder([]);
+    }
   };
 
   const syncWithNativePlayer = (nativePlaying: boolean) => {
@@ -1621,6 +1711,9 @@ export const useStoryPlayer = ({
     setPlaybackSpeed,
     isRepeat,
     toggleRepeat,
+    isShuffle,
+    toggleShuffle,
+    shuffleOrder,
     playStory,
     togglePlayPause,
     pausePlayback,

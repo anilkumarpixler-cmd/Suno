@@ -5,6 +5,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Header } from '@/components/Common/header';
 import { StoryCard } from '@/components/Common/Home/StoryCart';
+import { BouncingDots } from '@/components/Common/BouncingDots';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
 import { albumLabel, storyLanguage } from '@/Data/albums';
@@ -61,7 +62,7 @@ const matchStory = (entry: SearchEntry, query: string, words: string[]): SearchM
 export const SearchScreen: React.FC = () => {
   // Ends above the floating mini player while it shows, else a small gap.
   const bottomSpace = useContentBottomSpace();
-  const { stories, playingNarrator, playStory, setCurrentScreen } = useApp();
+  const { stories, storiesStatus, connection, playingNarrator, playStory, setCurrentScreen } = useApp();
   const { colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
   const [query, setQuery] = useState('');
@@ -235,16 +236,51 @@ export const SearchScreen: React.FC = () => {
           </>
         }
         ListEmptyComponent={
-          <View style={styles.empty}>
-            <Text style={styles.emptyTitle}>
-              {normalizedQuery ? `No stories found for "${query.trim()}"` : 'No stories yet'}
-            </Text>
-            <Text style={styles.emptySub}>
-              {normalizedQuery
-                ? 'Try a different word.'
-                : 'Create a story and it will show up here.'}
-            </Text>
-          </View>
+          // No stories at all yet (as on Home): loading dots, or "Server not connected" when the
+          // server can't be reached, or "No stories yet". With stories: a search that finds none.
+          stories.length === 0 && storiesStatus === 'loading' ? (
+            <View style={styles.empty}>
+              <BouncingDots accessibilityLabel="Loading stories" />
+            </View>
+          ) : stories.length === 0 && storiesStatus === 'offline' ? (
+            <View style={styles.empty}>
+              {/* Watermark (as on Home), faded: no Wi-Fi / data, or the server not answering. */}
+              <View style={styles.watermark} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                <MaterialIcons
+                  name={connection === 'noNetwork' ? 'wifi-off' : 'cloud-off'}
+                  size={88}
+                  color={colors.textMuted}
+                />
+              </View>
+              <Text style={styles.emptyTitle}>
+                {connection === 'noNetwork' ? 'No network connection' : 'Server not connected'}
+              </Text>
+              <Text style={styles.emptySub}>
+                {connection === 'noNetwork'
+                  ? 'Check your Wi-Fi or mobile data.'
+                  : "Your stories will show up once it's back."}
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.empty}>
+              {/* Watermark: "search, no result" for a search; a book when there are no stories. */}
+              <View style={styles.watermark} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                <MaterialIcons
+                  name={normalizedQuery ? 'search-off' : 'auto-stories'}
+                  size={88}
+                  color={colors.textMuted}
+                />
+              </View>
+              <Text style={styles.emptyTitle}>
+                {normalizedQuery ? `No stories found for "${query.trim()}"` : 'No stories yet'}
+              </Text>
+              <Text style={styles.emptySub}>
+                {normalizedQuery
+                  ? 'Try a different word.'
+                  : 'Create a story and it will show up here.'}
+              </Text>
+            </View>
+          )
         }
         renderItem={({ item: { story } }) => (
           <StoryCard
@@ -316,12 +352,13 @@ const makeStyles = (colors: ThemeColors) => ({
   },
   // The bottom space comes from useContentBottomSpace (follows the mini player).
   list: { padding: spacing.md, flexGrow: 1 },
+  // Centred in the space under the search box (no extra top padding pushing it down).
   empty: {
     flex: 1,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.xl * 2,
+    paddingBottom: spacing.xl,
   },
   emptyTitle: {
     ...theme.typography.section,
@@ -330,4 +367,6 @@ const makeStyles = (colors: ThemeColors) => ({
     textAlign: 'center' as const,
   },
   emptySub: { ...theme.typography.body, color: colors.textMuted, textAlign: 'center' as const },
+  // Faded so it reads as a watermark (as on Home).
+  watermark: { opacity: 0.25, marginBottom: 12, alignItems: 'center' as const },
 });

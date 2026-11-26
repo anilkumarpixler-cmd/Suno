@@ -6,8 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
 import { Header } from '@/components/Common/header';
-import { ActiveDot } from '@/components/Common/ActiveDot';
-import { BouncingDots } from '@/components/Common/BouncingDots';
+import { ActiveDot } from '@/components/Common/ActiveDot';import { BouncingDots } from '@/components/Common/BouncingDots';
 import { StoryCard } from '@/components/Common/Home/StoryCart';
 import { Category, Story } from '@/Types';
 import { STORY_TYPES } from '@/services/storySpeech';
@@ -67,6 +66,7 @@ export const HomeScreen: React.FC = () => {
     lastPlayedStoryId,
     deleteStory,
     storiesStatus,
+    connection,
   } = useApp();
   const { user } = useAuth();
   // "Good afternoon, Mangal": the first name only, so it fits on one line in the banner.
@@ -228,10 +228,27 @@ export const HomeScreen: React.FC = () => {
           ) : storiesStatus === 'offline' ? (
             // No Retry: the app reconnects on its own once the server is back.
             <View style={styles.empty}>
-              <Text style={styles.emptyTitle}>Server not connected</Text>
+              {/* Watermark, faded: no Wi-Fi / data at all, or the server not answering. */}
+              <View style={styles.watermark} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                <MaterialIcons
+                  name={connection === 'noNetwork' ? 'wifi-off' : 'cloud-off'}
+                  size={88}
+                  color={colors.textMuted}
+                />
+              </View>
+              <Text style={styles.emptyTitle}>
+                {connection === 'noNetwork' ? 'No network connection' : 'Server not connected'}
+              </Text>
+              {connection === 'noNetwork' ? (
+                <Text style={styles.emptySub}>Check your Wi-Fi or mobile data.</Text>
+              ) : null}
             </View>
           ) : (
             <View style={styles.empty}>
+              {/* Watermark: a book, faded; the same on every pill, the text below names the category. */}
+              <View style={styles.watermark} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                <MaterialIcons name="auto-stories" size={88} color={colors.textMuted} />
+              </View>
               <Text style={styles.emptyTitle}>
                 {selectedCategory === 'All' ? 'No stories yet' : `No ${selectedCategory} stories yet`}
               </Text>
@@ -345,4 +362,6 @@ const makeStyles = (colors: ThemeColors) => ({
     textAlign: 'center' as const,
   },
   emptySub: { ...theme.typography.body, color: colors.textMuted, textAlign: 'center' as const },
+  // Faded so it reads as a watermark, not a card.
+  watermark: { opacity: 0.25, marginBottom: 12, alignItems: 'center' as const },
 });

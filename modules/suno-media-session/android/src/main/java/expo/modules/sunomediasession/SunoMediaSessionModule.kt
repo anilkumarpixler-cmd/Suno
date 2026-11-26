@@ -47,6 +47,7 @@ class SunoMediaSessionModule : Module() {
     Events("onCommand")
 
     OnCreate {
+
       // A new JS runtime (reload): a card still up belongs to the old runtime's player, which is
       // gone. Cleared, so widget / card taps reach the new app instead of a dead story. A widget's
       // "Starting story…" hold has no state yet and is kept.

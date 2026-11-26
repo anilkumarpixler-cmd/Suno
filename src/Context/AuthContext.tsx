@@ -68,8 +68,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   /** Saves the logins and shows the active one. */
   const apply = async (vault: Vault, removedIds: number[] = []) => {
     vaultRef.current = vault;
-    await writeVault(vault, removedIds).catch(() => undefined);
-    return show(vault);
+    let written = vault;
+    await writeVault(written, removedIds).catch(() => undefined);
+    // A refresh (or another change) came in while saving: save the latest copy too, so the phone
+    // never keeps a cancelled refresh token.
+    while (vaultRef.current !== written) {
+      written = vaultRef.current;
+      await writeVault(written).catch(() => undefined);
+    }
+    // The latest logins, with any tokens refreshed meanwhile (never the copy from the start).
+    return show(vaultRef.current);
   };
 
   // A saved login stays signed in at app start, also offline: no server check here. An expired

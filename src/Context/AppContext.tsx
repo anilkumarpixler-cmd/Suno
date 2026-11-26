@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+﻿import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from './AuthContext';
@@ -16,6 +16,7 @@ import {
   setDefaultVoiceOnServer,
   uploadVoice,
 } from '../services/sunoApi';
+import { hasInternet, hasNetworkEvents, onNetworkChange } from '../services/network';
 import {
   getDeletedStoryIds,
   getStoryChanges,
@@ -49,6 +50,11 @@ type AppContextType = {
   saveSleepMode: (settings: SleepModeSettings) => Promise<void>;
   isRepeat: boolean;
   toggleRepeat: () => void;
+  /** Shuffle: Next / auto-next play the list in a random order, each story once per round. */
+  isShuffle: boolean;
+  toggleShuffle: () => void;
+  /** The shuffled order (story ids) while Shuffle is on, else empty. */
+  shuffleOrder: string[];
   /** Plays in the all-stories order: leaves the album, if one was playing. */
   playStory: (story: Story, autoPlay?: boolean) => void;
   /** Album being played: Next, Previous and auto-next stay in its language. null = all stories. */
@@ -82,18 +88,33 @@ type AppContextType = {
   /** Now Playing picker: makes the voice the default and replays the current story in it. */
   selectNarrator: (voiceId: string) => void;
   narratorPickerStoryId: string | null;
+  /** Why lists are offline: 'noNetwork' (no Wi-Fi / data) or 'serverDown' (the network works, the
+   * server doesn't answer); 'online' otherwise. */
+  connection: ConnectionState;
   openNarratorPicker: (storyId: string) => void;
-  /** Where Sleep timer's back goes: Now Playing when opened from its ⋮ menu, else Profile. */
+  /** Where Sleep timer's back goes: Now Playing when opened from its â‹® menu, else Profile. */
   sleepTimerReturn: RootScreen;
   createNewStory: (input: CreateStoryInput) => Promise<void>;
 };
 
 export type VoicesStatus = 'loading' | 'ready' | 'offline';
+export type ConnectionState = 'online' | 'noNetwork' | 'serverDown';
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 const VOICE_POLL_MS = 2000;
 const RECONNECT_POLL_MS = 5000;
+// While there's no network: how often it is asked whether it's back.
+const NETWORK_CHECK_MS = 2000;
+// After the network came back: a failed request in this time doesn't say "No network connection".
+const BACK_ONLINE_GRACE_MS = 6000;
+// Without the network library: while online, how often the internet is checked in the background.
+const NETWORK_WATCH_MS = 10000;
+// A failed server request with no internet answer: asked once more after this; only a second
+// failure means "No network connection" (one slow answer never shows red).
+const NETWORK_RECHECK_MS = 3000;
+// Already "Server not connected": the 5 s list retries ask the internet at most this often.
+const SERVER_DOWN_CHECK_MS = 30000;
 // Server back after being offline: the loader shows this long before the lists appear.
 const RECONNECT_LOADING_MS = 2000;
 
@@ -179,7 +200,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const child: Child = {
     id: 'child',
     name: childStory?.childName ?? '',
-    avatar: '🧒',
+    avatar: 'ðŸ§’',
     age: childStory?.age,
   };
   const [narratorPickerStoryId, setNarratorPickerStoryId] = useState<string | null>(null);
@@ -210,7 +231,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (screen !== 'Voices' && screen !== 'AddVoice') {
       setNarratorPickerStoryId(null);
     }
-    // Sleep timer goes back where it was opened from: Now Playing's ⋮ menu, or Profile.
+    // Sleep timer goes back where it was opened from: Now Playing's â‹® menu, or Profile.
     if (screen === 'SleepTimer' && currentScreen !== 'SleepTimer') {
       setSleepTimerReturn(currentScreen === 'NowPlaying' ? 'NowPlaying' : 'Profile');
     }
@@ -260,6 +281,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     saveSleepMode,
     isRepeat,
     toggleRepeat,
+    isShuffle,
+    toggleShuffle,
+    shuffleOrder,
   } = useStoryPlayer({
     stories: queue,
     voices,
@@ -309,6 +333,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const storiesStatusRef = useRef(storiesStatus);
   storiesStatusRef.current = storiesStatus;
 
+  // Why the server can't be reached, for the offline messages: no network at all ("No network
+  // connection") or the network works but the server doesn't answer ("Server not connected").
+  const [connection, setConnection] = useState<ConnectionState>('online');
+  const connectionRef = useRef(connection);
+  connectionRef.current = connection;
+  // When the network last came back: just after it, the first requests (and the quick check) often
+  // still fail while the phone finishes connecting; that must not flash "No network connection".
+  const backOnlineAtRef = useRef(0);
+  /** The network is back: "Back online" now (from "No network connection" only). */
+  const markBackOnline = () => {
+    backOnlineAtRef.current = Date.now();
+    setConnection((current) => (current === 'noNetwork' ? 'online' : current));
+  };
+  /** A server request worked: clears "Server not connected" only. "No network connection" →
+   * "Back online" follows the phone's own internet (the check below), never the server. */
+  const markReached = () => {
+    setConnection((current) => (current === 'serverDown' ? 'online' : current));
+  };
+  // One internet check sequence at a time, and when the internet last answered.
+  const checkingNetworkRef = useRef(false);
+  const internetOkAtRef = useRef(0);
+  /** Asks the phone's internet (without the network library: Google's empty `generate_204`).
+   * Answers → `onOk`. No answer → asked once more after 3 s; still none → "No network connection"
+   * (one slow answer never shows red). One sequence at a time. */
+  const checkNetwork = (onOk?: () => void) => {
+    if (checkingNetworkRef.current) return;
+    checkingNetworkRef.current = true;
+    const ok = () => {
+      internetOkAtRef.current = Date.now();
+      onOk?.();
+    };
+    void (async () => {
+      try {
+        if (await hasInternet()) return ok();
+        await wait(NETWORK_RECHECK_MS);
+        if (await hasInternet()) return ok();
+        // Just after the network came back, a failure is "still connecting".
+        if (Date.now() - backOnlineAtRef.current < BACK_ONLINE_GRACE_MS) return;
+        setConnection('noNetwork');
+      } finally {
+        checkingNetworkRef.current = false;
+      }
+    })();
+  };
+  /** A server request failed: the server ("Server not connected") or the phone's internet
+   * ("No network connection")? The internet answered in the last 30 s (the background check, or
+   * an earlier failure): it's the server, no new request. Else checkNetwork decides. */
+  const noteServerFailed = () => {
+    const current = connectionRef.current;
+    // Red already up: the 2 s check below decides when it's back.
+    if (current === 'noNetwork') return;
+    const serverDown = () =>
+      setConnection((latest) => (latest === 'noNetwork' ? latest : 'serverDown'));
+    if (Date.now() - internetOkAtRef.current < SERVER_DOWN_CHECK_MS) return serverDown();
+    checkNetwork(serverDown);
+  };
+
   const refreshVoices = async () => {
     // Signed out: no account, so no voices to show.
     if (refreshingVoicesRef.current || userIdRef.current === null) return;
@@ -318,6 +399,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const serverVoices = await fetchVoices();
       if (owner !== voicesOwnerRef.current) return;
+      // Reached: "Back online" at once, not after the reconnect loader below.
+      markReached();
       if (wasOffline) {
         setVoicesStatus('loading');
         await wait(RECONNECT_LOADING_MS);
@@ -326,8 +409,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setVoices(serverVoices);
       setVoicesStatus('ready');
       setLoadedOwner(owner);
+      markReached();
     } catch {
-      if (owner === voicesOwnerRef.current) setVoicesStatus('offline');
+      if (owner === voicesOwnerRef.current) {
+        setVoicesStatus('offline');
+        noteServerFailed();
+      }
     } finally {
       if (owner === voicesOwnerRef.current) refreshingVoicesRef.current = false;
     }
@@ -388,6 +475,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         getDeletedStoryIds(),
         getStoryChanges(),
       ]);
+      // Reached: "Back online" at once, not after the reconnect loader below.
+      markReached();
       if (wasOffline) {
         setStoriesStatus('loading');
         await wait(RECONNECT_LOADING_MS);
@@ -411,11 +500,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }));
       });
       setStoriesStatus('ready');
+      markReached();
     } catch {
       // Asked for the last account (or before a delete / create): its failure says nothing
       // about the list shown now, so that list is fetched instead.
       if (storiesVersionRef.current !== startVersion) stale = true;
-      else setStoriesStatus('offline');
+      else {
+        setStoriesStatus('offline');
+        noteServerFailed();
+      }
     } finally {
       // From before an account change: the new account's refresh owns the flag now, and already
       // asked for its list (no extra load, no clearing its flag).
@@ -436,8 +529,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void refreshStories();
       }
     });
-    return () => subscription.remove();
+    // The network library (after a rebuild): Wi-Fi / data off â†’ "No network connection" at once;
+    // back on â†’ the lists load again straight away (no waiting for the 5 s retry).
+    const offNetwork = onNetworkChange((online) => {
+      if (!online) {
+        setConnection('noNetwork');
+        return;
+      }
+      // The network is back: "Back online" at the same moment; the lists reload behind it.
+      markBackOnline();
+      void refreshVoices();
+      void refreshStories();
+    });
+    return () => {
+      subscription.remove();
+      offNetwork();
+    };
   }, []);
+
+  // No network: every 2 s ask whether it's back (the network library tells at once after a
+  // rebuild; this covers a build without it). Back â†’ "Back online" now, then the lists reload.
+  useEffect(() => {
+    if (connection !== 'noNetwork') return;
+    const interval = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
+      void hasInternet().then((online) => {
+        if (!online) return;
+        markBackOnline();
+        void refreshVoices();
+        void refreshStories();
+      });
+    }, NETWORK_CHECK_MS);
+    return () => clearInterval(interval);
+  }, [connection]);
+
+  // Without the network library (a build before `npx expo run:android`) nothing reports Wi-Fi /
+  // data going off while everything is loaded. So, while online and on screen, one check every
+  // 10 s (one `generate_204` row in DevTools each; was every 3 s): no answer twice, 3 s apart →
+  // "No network connection"; the 2 s check above then notices the return ("Back online").
+  // With the library this is off: Android tells the app itself (onNetworkChange), no requests.
+  useEffect(() => {
+    if (hasNetworkEvents || connection === 'noNetwork' || userId === null) return;
+    const interval = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
+      checkNetwork();
+    }, NETWORK_WATCH_MS);
+    return () => clearInterval(interval);
+  }, [connection, userId]);
 
   // Server unreachable: keep trying, so the lists come back on their own once it is up again.
   const isOffline = voicesStatus === 'offline' || storiesStatus === 'offline';
@@ -475,7 +613,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (!activeStory) return;
     setLastPlayedStoryId(activeStory.id);
-    // Every story that starts (Home, Search, Albums, Next / Previous…) goes to Recently played.
+    // Every story that starts (Home, Search, Albums, Next / Previousâ€¦) goes to Recently played.
     void addRecentPlay(activeStory.id);
   }, [activeStory?.id]);
 
@@ -642,6 +780,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         saveSleepMode,
         isRepeat,
         toggleRepeat,
+        isShuffle,
+        toggleShuffle,
+        shuffleOrder,
         playStory: playInAllStories,
         activeAlbum,
         playFromAlbum,
@@ -663,6 +804,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteStory,
         selectNarrator,
         narratorPickerStoryId,
+        connection,
         sleepTimerReturn,
         openNarratorPicker,
         createNewStory,

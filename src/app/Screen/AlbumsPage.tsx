@@ -89,6 +89,10 @@ export const AlbumsScreen: React.FC = () => {
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={
             <View style={styles.empty}>
+              {/* Watermark (as on Home / Search / Favorites): a faded music library. */}
+              <View style={styles.watermark} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                <MaterialIcons name="library-music" size={88} color={colors.textMuted} />
+              </View>
               <Text style={styles.emptyTitle}>No stories yet</Text>
               <Text style={styles.emptySub}>
                 Stories you create in this language show up here.
@@ -161,8 +165,9 @@ export const AlbumsScreen: React.FC = () => {
         keyboardDismissMode="on-drag"
         ListEmptyComponent={
           <View style={styles.empty}>
-            <View style={styles.emptyIcon}>
-              <MaterialIcons name="search-off" size={36} color={colors.primary} />
+            {/* Watermark (as on Search): faded "search, no result". */}
+            <View style={styles.watermark} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+              <MaterialIcons name="search-off" size={88} color={colors.textMuted} />
             </View>
             <Text style={styles.emptyTitle}>{`No albums named "${query.trim()}"`}</Text>
             <Text style={styles.emptySub}>Try a different name.</Text>
@@ -320,22 +325,16 @@ const makeStyles = (colors: ThemeColors) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
+  // Centred in the space under the header (no extra top padding pushing it down), as on Search.
   empty: {
     flex: 1,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
     paddingHorizontal: spacing.lg,
-    paddingTop: spacing.xl * 2,
+    paddingBottom: spacing.xl,
   },
-  emptyIcon: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: colors.purpleLightBg,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    marginBottom: spacing.md,
-  },
+  // Faded so it reads as a watermark (as on Home / Search / Favorites).
+  watermark: { opacity: 0.25, marginBottom: 12, alignItems: 'center' as const },
   emptyTitle: { ...theme.typography.section, color: colors.textDark, marginBottom: 8 },
   emptySub: { ...theme.typography.body, color: colors.textMuted, textAlign: 'center' as const },
 });

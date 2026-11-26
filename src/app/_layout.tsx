@@ -13,6 +13,7 @@ import { AuthProvider, useAuth } from '@/Context/AuthContext';
 import { WelcomeSplash } from '@/components/Auth/WelcomeSplash';
 import { BottomNavigation, bottomNavigationHeight } from '@/components/Common/BottomNavigation';
 import { MiniPlayerBar } from '@/components/Common/MiniPlayerBar';
+import { NETWORK_BANNER_HEIGHT, NetworkBanner } from '@/components/Common/NetworkBanner';
 import { setBottomToastOffset, Toast } from '@/components/Common/Toast';
 import { ThemeProvider, useAppTheme } from '@/Theme/ThemeProvider';
 import { useAndroidBack } from '@/hooks/useAndroidBack';
@@ -102,9 +103,11 @@ function AppNavigator() {
   // Pages end their content this far up, so the floating mini player never covers the last item.
   const contentBottomSpace =
     showMiniPlayer && miniPlayerHeight > 0 ? miniPlayerHeight + BOTTOM_GAP : BOTTOM_GAP;
+  // The "No network connection" bar sits where toasts go; while it's up, toasts go just above it.
+  const [networkBarShown, setNetworkBarShown] = useState(false);
   useEffect(() => {
-    setBottomToastOffset(toastOffset);
-  }, [toastOffset]);
+    setBottomToastOffset(toastOffset + (networkBarShown ? NETWORK_BANNER_HEIGHT : 0));
+  }, [toastOffset, networkBarShown]);
 
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(colors.background);
@@ -177,6 +180,9 @@ function AppNavigator() {
       {status === 'signedIn' && welcomeName ? (
         <WelcomeSplash name={welcomeName} onDone={clearWelcome} />
       ) : null}
+      {/* At the bottom of every page while there's no network (not on Login / the splash). */}
+      {/* Flush on the tab bar / mini player (toastOffset has an 8 px gap for floating toasts). */}
+      {signedInView ? <NetworkBanner bottom={toastOffset - 8} onShownChange={setNetworkBarShown} /> : null}
       <Toast />
       {/* After a permanent deny only; themed (light / dark). The permission dialog itself is Android's. */}
       <ConfirmModal

@@ -1,4 +1,4 @@
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { DraggableSheet } from '../components/Common/DraggableSheet';
 import { StoryArt } from '../components/Common/StoryArt';
@@ -18,6 +18,11 @@ type PlayerMenuSheetProps = {
   sleepLabel: string;
   /** The stories after this one in the list being played (shown at full height). */
   upNext: Story[];
+  /** Repeat (the same setting as the player's Repeat button) and Shuffle, toggled in place. */
+  isRepeat: boolean;
+  isShuffle: boolean;
+  onToggleRepeat: () => void;
+  onToggleShuffle: () => void;
   onClose: () => void;
   onFavorites: () => void;
   onRecent: () => void;
@@ -36,19 +41,23 @@ type RowProps = {
   value?: string;
   /** A › at the end: the row opens a page. */
   opensPage?: boolean;
+  /** An on / off row (Repeat, Shuffle): a toggle switch at the end. */
+  toggled?: boolean;
   onPress: () => void;
 };
 
 /** One action row. Outside PlayerMenuSheet on purpose: Now Playing redraws ~4×/s while a story
  * plays, and a component made inside the render would be rebuilt on each, losing taps. */
-const MenuRow = ({ icon, iconColor, label, value, opensPage, onPress }: RowProps) => {
+const MenuRow = ({ icon, iconColor, label, value, opensPage, toggled, onPress }: RowProps) => {
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
+  const isToggle = toggled !== undefined;
   return (
     <Pressable
       style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
       onPress={onPress}
-      accessibilityRole="button"
+      accessibilityRole={isToggle ? 'switch' : 'button'}
+      accessibilityState={isToggle ? { checked: toggled } : undefined}
       accessibilityLabel={value ? `${label}, ${value}` : label}>
       <MaterialIcons name={icon} size={24} color={iconColor ?? colors.primary} />
       <Text style={styles.rowLabel}>{label}</Text>
@@ -56,6 +65,18 @@ const MenuRow = ({ icon, iconColor, label, value, opensPage, onPress }: RowProps
         <Text style={styles.rowValue} numberOfLines={1}>
           {value}
         </Text>
+      ) : null}
+      {/* The whole row toggles too; the switch shows the state (accent colour when on). */}
+      {isToggle ? (
+        <Switch
+          value={toggled}
+          onValueChange={onPress}
+          trackColor={{ false: colors.borderLight, true: colors.primary }}
+          thumbColor="#FFFFFF"
+          ios_backgroundColor={colors.borderLight}
+          accessible={false}
+          importantForAccessibility="no"
+        />
       ) : null}
       {opensPage ? <MaterialIcons name="chevron-right" size={24} color={colors.textMuted} /> : null}
     </Pressable>
@@ -70,6 +91,10 @@ export const PlayerMenuSheet = ({
   storyDetail,
   sleepLabel,
   upNext,
+  isRepeat,
+  isShuffle,
+  onToggleRepeat,
+  onToggleShuffle,
   onClose,
   onFavorites,
   onRecent,
@@ -103,6 +128,21 @@ export const PlayerMenuSheet = ({
             </View>
           </View>
           <View style={styles.divider} />
+          {/* Toggled in place: the sheet stays open. The icon is muted while Off. */}
+          <MenuRow
+            icon={isRepeat ? 'repeat-one' : 'repeat'}
+            iconColor={isRepeat ? colors.primary : colors.textMuted}
+            label="Repeat"
+            toggled={isRepeat}
+            onPress={onToggleRepeat}
+          />
+          <MenuRow
+            icon="shuffle"
+            iconColor={isShuffle ? colors.primary : colors.textMuted}
+            label="Shuffle"
+            toggled={isShuffle}
+            onPress={onToggleShuffle}
+          />
           <MenuRow icon="favorite" label="Favorites" opensPage onPress={() => closeThen(onFavorites)} />
           <MenuRow icon="history" label="Recently played" opensPage onPress={() => closeThen(onRecent)} />
           <MenuRow icon="library-music" label="Albums" opensPage onPress={() => closeThen(onAlbums)} />
