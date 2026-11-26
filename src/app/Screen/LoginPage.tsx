@@ -1,5 +1,11 @@
 import React, { useRef, useState } from 'react';
-import { AuthButton, AuthField, AuthScreen, AuthSwitch } from '@/components/Auth/AuthParts';
+import {
+  AuthButton,
+  AuthField,
+  AuthScreen,
+  AuthSwitch,
+  AuthTextLink,
+} from '@/components/Auth/AuthParts';
 import { showToast } from '@/components/Common/Toast';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
@@ -10,7 +16,8 @@ type LoginErrors = { email?: string; password?: string };
 
 export const LoginScreen: React.FC = () => {
   const { setCurrentScreen } = useApp();
-  const { login } = useAuth();
+  // Opened from Profile → Add account: the account logged in now stays saved on the phone.
+  const { login, addingAccount } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<LoginErrors>({});
@@ -42,7 +49,13 @@ export const LoginScreen: React.FC = () => {
   };
 
   return (
-    <AuthScreen title="Welcome back" subtitle="Log in to listen to your family's stories.">
+    <AuthScreen
+      title={addingAccount ? 'Add an account' : 'Welcome back'}
+      subtitle={
+        addingAccount
+          ? 'Log in to another Suno account. You can switch back any time.'
+          : "Log in to listen to your family's stories."
+      }>
       <AuthField
         label="Email"
         icon="mail-outline"
@@ -74,12 +87,27 @@ export const LoginScreen: React.FC = () => {
         }}
         error={errors.password}
       />
+      {/* No password reset on the server yet: the link only explains that. */}
+      <AuthTextLink
+        label="Forgot password?"
+        disabled={busy}
+        onPress={() =>
+          showToast('Password reset is not available yet. Please contact support.', 'info')
+        }
+      />
       <AuthButton label="Log in" busyLabel="Logging in…" busy={busy} onPress={handleLogin} />
       <AuthSwitch
         question="New here?"
         action="Create an account"
         onPress={() => setCurrentScreen('Signup')}
       />
+      {addingAccount ? (
+        <AuthSwitch
+          question="Changed your mind?"
+          action="Back to profile"
+          onPress={() => setCurrentScreen('Profile')}
+        />
+      ) : null}
     </AuthScreen>
   );
 };

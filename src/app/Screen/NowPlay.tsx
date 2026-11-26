@@ -6,13 +6,12 @@ import {
   ScrollView,
   PanResponder,
   Share,
-  Modal,
-  Pressable,
   useWindowDimensions,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useApp } from '@/Context/AppContext';
+import { useAppSelector } from '@/store';
 import { Header } from '@/components/Common/header';
 import { showToast } from '@/components/Common/Toast';
 import { spacing, theme, ThemeColors } from '@/Theme/Index';
@@ -21,7 +20,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PLAYBACK_SPEEDS } from '@/hooks/useStoryPlayer';
 import { NarratorCard } from '@/components/Common/NarratorCard';
 import { StoryArt } from '@/components/Common/StoryArt';
-import { albumLabel } from '@/Data/albums';
+import { albumLabel, storyLanguage } from '@/Data/albums';
+import { PlayerMenuSheet } from '@/modal/playerMenuSheet';
+import { getRecentPlays } from '@/storage/recentPlays';
+import { shareFooter } from '@/constants/appInfo';
+import { formatDays, formatTime as formatClock } from '@/services/sleepMode';
 
 const formatTime = (seconds: number) => {
   const m = Math.floor(seconds / 60);
@@ -34,7 +37,6 @@ export const NowPlayingScreen: React.FC = () => {
     activeStory,
     isPlaying,
     isPreparingAudio,
-    currentTime,
     togglePlayPause,
     seekTo,
     skipTime,
@@ -42,7 +44,6 @@ export const NowPlayingScreen: React.FC = () => {
     playPreviousStory,
     toggleFavorite,
     playingNarrator: narrator,
-    duration: trackDuration,
     setCurrentScreen,
     openNarratorPicker,
     playbackSpeed,
@@ -50,29 +51,22 @@ export const NowPlayingScreen: React.FC = () => {
     isRepeat,
     toggleRepeat,
     activeAlbum,
+    sleepMode,
+    stories,
+    playStory,
+    playFromAlbum,
   } = useApp();
+  // The playback clock (Redux): this screen redraws on its ticks, the rest of the app doesn't.
+  const currentTime = useAppSelector((state) => state.playback.currentTime);
+  const trackDuration = useAppSelector((state) => state.playback.duration);
   const { gradients, colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
   // Landscape: a smaller artwork so the title and controls stay in view on the short screen.
-  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const { height: windowHeight } = useWindowDimensions();
   const artSize = Math.min(220, Math.round(windowHeight * 0.4));
   const [speedOpen, setSpeedOpen] = useState(false);
+  // ⋮ opens a sheet from the bottom (outside tap / Back close it).
   const [menuOpen, setMenuOpen] = useState(false);
-  // The ⋮ menu opens over the whole screen (outside tap / Back close it, nothing behind gets the
-  // tap), so its box is placed under the ⋮ button from where that button is on screen.
-  const menuAnchorRef = useRef<View>(null);
-  const [menuPosition, setMenuPosition] = useState({ top: 56, right: spacing.sm });
-  const openMenu = () => {
-    const anchor = menuAnchorRef.current;
-    if (!anchor) {
-      setMenuOpen(true);
-      return;
-    }
-    anchor.measureInWindow((x, y, width, height) => {
-      if (width > 0) setMenuPosition({ top: y + height + 4, right: Math.max(spacing.sm, windowWidth - (x + width)) });
-      setMenuOpen(true);
-    });
-  };
   const closeMenu = () => setMenuOpen(false);
   const barRef = useRef<View>(null);
   const barWidthRef = useRef(1);
@@ -125,6 +119,12 @@ export const NowPlayingScreen: React.FC = () => {
   if (!activeStory) return null;
 
   const speedLabel = `${playbackSpeed}x`;
+  // The menu's Up next: the stories after this one in the list being played (its album, else all).
+  const playingList = activeAlbum
+    ? stories.filter((story) => storyLanguage(story) === activeAlbum)
+    : stories;
+  const playingIndex = playingList.findIndex((story) => story.id === activeStory.id);
+  const upNext = playingIndex >= 0 ? playingList.slice(playingIndex + 1, playingIndex + 21) : [];
   const shownTime = dragTime ?? currentTime;
   const progressPct = Math.min(100, Math.max(0, (shownTime / duration) * 100));
 
@@ -136,20 +136,20 @@ export const NowPlayingScreen: React.FC = () => {
     });
   };
 
-  // The story as text: its audio lives on the PC's local server, so a link wouldn't open elsewhere.
-  // const handleShare = async () => {
-  //   setMenuOpen(false);
-  //   const forChild = activeStory.childName ? `A story for ${activeStory.childName}\n\n` : '';
-  //   try {
-  //     // Closing the share sheet resolves too (dismissedAction): only a real failure shows a toast.
-  //     await Share.share({
-  //       title: activeStory.title,
-  //       message: `${activeStory.title}\n${forChild}\n${activeStory.script}\n\nShared from Suno Stories`,
-  //     });
-  //   } catch {
-  //     showToast('Could not share this story', 'error');
-  //   }
-  // };
+  // ⋮ → Share story: the story as text (its audio is on the PC's local server, which nobody else
+  // can reach), then the download link once APP_DOWNLOAD_URL is set, and the sign-off.
+  const handleShare = async () => {
+    const forChild = activeStory.childName ? `A story for ${activeStory.childName}\n` : '';
+    try {
+      // Closing the share sheet resolves too (dismissedAction): only a real failure shows a toast.
+      await Share.share({
+        title: activeStory.title,
+        message: `${activeStory.title}\n${forChild}\n${activeStory.script}\n\n${shareFooter()}`,
+      });
+    } catch {
+      showToast('Could not share this story', 'error');
+    }
+  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -158,10 +158,14 @@ export const NowPlayingScreen: React.FC = () => {
         onBack={() => setCurrentScreen('Home')}
         title="Now Playing"
         rightElement={
-          <View ref={menuAnchorRef} collapsable={false} style={styles.menuWrap}>
+          <View style={styles.menuWrap}>
             <TouchableOpacity
               style={styles.moreBtn}
-              onPress={openMenu}
+              onPress={() => {
+                setMenuOpen(true);
+                // Read now, so Recently played opens with its list already there.
+                void getRecentPlays();
+              }}
               accessibilityRole="button"
               accessibilityLabel="More options"
               accessibilityState={{ expanded: menuOpen }}>
@@ -171,45 +175,36 @@ export const NowPlayingScreen: React.FC = () => {
         }
       />
 
-      {/* Same box as before, faded in over a clear layer: a tap outside or Back closes it. */}
-      <Modal
+      <PlayerMenuSheet
         visible={menuOpen}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        supportedOrientations={['portrait', 'landscape']}
-        onRequestClose={closeMenu}>
-        <Pressable
-          style={styles.menuBackdrop}
-          onPress={closeMenu}
-          accessibilityRole="button"
-          accessibilityLabel="Close menu"
-        />
-        <View style={[styles.menu, menuPosition]}>
-          <TouchableOpacity
-            style={styles.menuItem}
-            onPress={() => {
-              closeMenu();
-              setCurrentScreen('Favorites');
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Favorites">
-            <MaterialIcons name="favorite" size={18} color={colors.primary} />
-            <Text style={styles.menuItemText}>Favorites</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.menuItem}
-            onPress={() => {
-              closeMenu();
-              setCurrentScreen('Albums');
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Albums">
-            <MaterialIcons name="library-music" size={18} color={colors.primary} />
-            <Text style={styles.menuItemText}>Albums</Text>
-          </TouchableOpacity>
-        </View>
-      </Modal>
+        story={activeStory}
+        storyDetail={`${activeStory.category} · ${narrator ? `${narrator.name}'s voice` : 'System Voice'}`}
+        sleepLabel={
+          sleepMode.enabled
+            ? `${formatClock(sleepMode.startMinutes)} – ${formatClock(sleepMode.endMinutes)} · ${formatDays(sleepMode.days)}`
+            : 'Off'
+        }
+        onClose={closeMenu}
+        // The sheet slides away and closes itself first (closeThen), then these open the page.
+        onFavorites={() => setCurrentScreen('Favorites')}
+        onRecent={() => setCurrentScreen('Recent')}
+        onAlbums={() => setCurrentScreen('Albums')}
+        onSleepTimer={() => setCurrentScreen('SleepTimer')}
+        onToggleFavorite={() => {
+          closeMenu();
+          const nextFavorite = !activeStory.isFavorite;
+          toggleFavorite(activeStory.id);
+          showToast(nextFavorite ? 'Added to favorites' : 'Removed from favorites', 'success');
+        }}
+        onShare={() => void handleShare()}
+        upNext={upNext}
+        onPlayStory={(story) => {
+          closeMenu();
+          // Stays in the album being played, like Next.
+          if (activeAlbum) playFromAlbum(activeAlbum, story);
+          else playStory(story, true);
+        }}
+      />
 
       <ScrollView
         contentContainerStyle={styles.content}
@@ -421,35 +416,6 @@ const makeStyles = (colors: ThemeColors) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
-  menu: {
-    position: 'absolute' as const,
-    top: 44,
-    right: 0,
-    minWidth: 150,
-    paddingVertical: 6,
-    borderRadius: 12,
-    backgroundColor: colors.cardBg,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    zIndex: 30,
-    elevation: 8,
-  },
-  // Clear, full screen under the open menu: catches the outside tap that closes it.
-  menuBackdrop: {
-    position: 'absolute' as const,
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  },
-  menuItem: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  menuItemText: { ...theme.typography.body, color: colors.textDark, fontWeight: '600' as const },
   playerCard: {
     backgroundColor: colors.playerBg,
     borderRadius: 28,

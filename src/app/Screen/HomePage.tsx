@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
-import { FlatList, View, ScrollView, Text, TouchableOpacity } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
+import { AppState, FlatList, View, ScrollView, Text, TouchableOpacity } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
 import { Header } from '@/components/Common/header';
+import { ActiveDot } from '@/components/Common/ActiveDot';
 import { BouncingDots } from '@/components/Common/BouncingDots';
 import { StoryCard } from '@/components/Common/Home/StoryCart';
 import { Category, Story } from '@/Types';
@@ -14,8 +16,48 @@ import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ConfirmModal } from '@/modal/confirmModal';
 import { showToast } from '@/components/Common/Toast';
+import { useAccountSwitcher } from '@/hooks/useAccountSwitcher';
+
+/** The greeting for an hour of the phone's local time (night suits a bedtime-stories app). */
+const greetingFor = (hour: number) => {
+  if (hour >= 5 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 17) return 'Good afternoon';
+  if (hour >= 17 && hour < 21) return 'Good evening';
+  return 'Good night';
+};
+
+/** The greeting for now. Changes on the next full hour, and is checked again when the app
+ * comes back to the front (a timer doesn't run while it is in the background). */
+const useGreeting = () => {
+  const [hour, setHour] = useState(() => new Date().getHours());
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    // Each check books the next one, also when the hour came out the same (the phone's clock
+    // was changed meanwhile): the greeting never stops following the time.
+    const scheduleNext = () => {
+      const now = new Date();
+      const untilNextHour =
+        (60 - now.getMinutes()) * 60000 - now.getSeconds() * 1000 - now.getMilliseconds();
+      timer = setTimeout(() => {
+        setHour(new Date().getHours());
+        scheduleNext();
+      }, untilNextHour + 500);
+    };
+    scheduleNext();
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setHour(new Date().getHours());
+    });
+    return () => subscription.remove();
+  }, []);
+  return greetingFor(hour);
+};
 
 export const HomeScreen: React.FC = () => {
+  // Ends above the floating mini player while it shows, else a small gap.
+  const bottomSpace = useContentBottomSpace();
   const {
     child,
     stories,
@@ -27,6 +69,11 @@ export const HomeScreen: React.FC = () => {
     storiesStatus,
   } = useApp();
   const { user } = useAuth();
+  // "Good afternoon, Mangal": the first name only, so it fits on one line in the banner.
+  const greeting = useGreeting();
+  const firstName = user?.name?.trim().split(/\s+/)[0] ?? '';
+  // Long press on the avatar: the accounts saved on this phone.
+  const { openSwitcher, switcher } = useAccountSwitcher();
   const { gradients, colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
   const [selectedCategory, setSelectedCategory] = useState<Category>('All');
@@ -61,25 +108,38 @@ export const HomeScreen: React.FC = () => {
     ? stories
     : stories.filter((s) => s.category === selectedCategory);
 
-  const popularStories = continueStory
-    ? filteredStories.filter((s) => s.id !== continueStory.id)
+  // "Continue listening" only under "All": another pill shows just that category's stories.
+  const showContinue = selectedCategory === 'All' ? continueStory : undefined;
+
+  // The card shows the continued story, so the list leaves it out; with the card hidden (another
+  // pill) it stays in its category's list.
+  const popularStories = showContinue
+    ? filteredStories.filter((s) => s.id !== showContinue.id)
     : filteredStories;
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Header
         rightElement={
           <TouchableOpacity
             style={styles.avatarBtn}
             onPress={() => setCurrentScreen('Profile')}
+            onLongPress={openSwitcher}
             accessibilityRole="button"
-            accessibilityLabel={user?.username ? `${user.username}, open profile` : 'Open profile'}>
+            accessibilityLabel={user?.name ? `${user.name}, open profile` : 'Open profile'}
+            accessibilityHint="Long press to switch account"
+            accessibilityActions={[{ name: 'longpress', label: 'Switch account' }]}
+            onAccessibilityAction={(event) => {
+              if (event.nativeEvent.actionName === 'longpress') openSwitcher();
+            }}>
             {/* The first letter only: the whole name doesn't fit the small circle. */}
-            {user?.username ? (
-              <Text style={styles.avatarText}>{user.username.charAt(0).toUpperCase()}</Text>
+            {user?.name ? (
+              <Text style={styles.avatarText}>{user.name.charAt(0).toUpperCase()}</Text>
             ) : (
               <MaterialIcons name="person" size={22} color={colors.textDark} />
             )}
+            {/* The account in use. */}
+            {user ? <ActiveDot size={11} ringColor={colors.background} /> : null}
           </TouchableOpacity>
         }
       />
@@ -87,11 +147,14 @@ export const HomeScreen: React.FC = () => {
         data={popularStories}
         keyExtractor={(story) => story.id}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomSpace }]}
         ListHeaderComponent={
           <>
             <LinearGradient colors={gradients.hero} style={styles.heroCard}>
               <View style={styles.heroTextContainer}>
+                <Text style={styles.heroGreeting} numberOfLines={1}>
+                  {firstName ? `${greeting}, ${firstName}` : greeting}
+                </Text>
                 <Text style={styles.heroTitle}>Stories in the voices they love.</Text>
                 <Text style={styles.heroSub}>
                   Listen to magical tales narrated by Mummy, Papa, Nani, or Dada's voice.
@@ -102,7 +165,7 @@ export const HomeScreen: React.FC = () => {
 
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>
-                {user?.username ? `Stories for ${user.username}` : 'Your stories'}
+                {user?.name ? `Stories for ${user.name}` : 'Your stories'}
               </Text>
               <TouchableOpacity
                 accessibilityLabel="Create a story"
@@ -139,16 +202,16 @@ export const HomeScreen: React.FC = () => {
               })}
             </ScrollView>
 
-            {continueStory && (
+            {showContinue && (
               <View style={styles.section}>
                 <Text style={styles.subSectionTitle}>Continue listening</Text>
                 <StoryCard
-                  story={continueStory}
+                  story={showContinue}
                   variant="continue"
                   narrator={playingNarrator}
-                  onPress={() => playStory(continueStory, true)}
-                  // onRemove={() => openDelete(continueStory)}
-                  removeLabel={`Delete ${continueStory.title}`}
+                  onPress={() => playStory(showContinue, true)}
+                  // onRemove={() => openDelete(showContinue)}
+                  removeLabel={`Delete ${showContinue.title}`}
                 />
               </View>
             )}
@@ -193,6 +256,7 @@ export const HomeScreen: React.FC = () => {
         onCancel={() => setPendingDelete(null)}
         onConfirm={handleConfirmDelete}
       />
+      {switcher}
     </SafeAreaView>
   );
 };
@@ -201,9 +265,9 @@ export default HomeScreen;
 
 const makeStyles = (colors: ThemeColors) => ({
   container: { flex: 1, backgroundColor: colors.background },
-  // Extra bottom space so the last story clears the mini player.
+  // The bottom space comes from useContentBottomSpace (follows the mini player).
   // flexGrow: the loader can fill the space left under the header and sit in its middle.
-  scrollContent: { padding: spacing.md, paddingBottom: 140, flexGrow: 1 },
+  scrollContent: { padding: spacing.md, flexGrow: 1 },
   avatarBtn: {
     width: 36,
     height: 36,
@@ -222,6 +286,7 @@ const makeStyles = (colors: ThemeColors) => ({
     marginBottom: spacing.lg,
   },
   heroTextContainer: { flex: 1, marginRight: spacing.sm },
+  heroGreeting: { ...theme.typography.section, color: colors.primary, marginBottom: 6 },
   heroTitle: { ...theme.typography.hero, color: colors.textDark, marginBottom: 8 },
   heroSub: { ...theme.typography.body, color: colors.textMuted },
   sectionHeader: {
@@ -263,7 +328,15 @@ const makeStyles = (colors: ThemeColors) => ({
   pillText: { ...theme.typography.badge, color: colors.textDark, fontSize: 17, lineHeight: 22 },
   activePillText: { color: colors.onPrimary },
   section: { marginTop: spacing.xs },
-  empty: { alignItems: 'center' as const, paddingHorizontal: spacing.lg, paddingVertical: spacing.xl },
+  // "Server not connected" / "No stories yet": centred in the space under the list title, like the
+  // loading dots.
+  empty: {
+    flex: 1,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.xl,
+  },
   loading: { flex: 1, alignItems: 'center' as const, justifyContent: 'center' as const },
   emptyTitle: {
     ...theme.typography.section,

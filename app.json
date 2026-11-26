@@ -52,7 +52,26 @@
       ],
       "expo-image",
       "expo-web-browser",
-      "expo-asset"
+      "expo-asset",
+      "expo-secure-store",
+      [
+        "react-native-android-widget",
+        {
+          "widgets": [
+            {
+              "name": "Player",
+              "label": "Suno Story",
+              "description": "Play, pause and switch stories and albums from the home screen",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            }
+          ]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

@@ -1,12 +1,13 @@
+import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Header } from '@/components/Common/header';
 import { DayPicker } from '@/components/Common/SleepMode/DayPicker';
-import { TimeField } from '@/components/Common/SleepMode/TimeField';
 import { showToast } from '@/components/Common/Toast';
 import { useApp } from '@/Context/AppContext';
+import { TimePickerModal } from '@/modal/timePickerModal';
 import {
   formatDays,
   formatTime,
@@ -81,8 +82,53 @@ const statusOf = (saved: SleepModeSettings) => {
   };
 };
 
+// The moon / sun color used for bedtime icons in Profile and here.
+const BEDTIME_ICON = '#F5C84B';
+
+/** One half of the Bedtime | Wake up card: icon, label and time; a tap opens the time picker. */
+const TimeHalf: React.FC<{
+  icon: keyof typeof MaterialIcons.glyphMap;
+  label: string;
+  minutes: number;
+  disabled: boolean;
+  onChange: (minutes: number) => void;
+}> = ({ icon, label, minutes, disabled, onChange }) => {
+  const styles = useThemedStyles(makeStyles);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Pressable
+        style={({ pressed }) => [styles.timeHalf, pressed && !disabled && styles.timeHalfPressed]}
+        disabled={disabled}
+        onPress={() => setOpen(true)}
+        accessibilityRole="button"
+        accessibilityState={{ disabled }}
+        accessibilityLabel={`${label}, ${formatTime(minutes)}`}>
+        <View style={styles.timeHalfHead}>
+          <MaterialIcons name={icon} size={18} color={BEDTIME_ICON} />
+          <Text style={styles.timeHalfLabel}>{label}</Text>
+        </View>
+        <Text style={styles.timeHalfValue}>{formatTime(minutes)}</Text>
+      </Pressable>
+      <TimePickerModal
+        visible={open}
+        title={label}
+        minutes={minutes}
+        onCancel={() => setOpen(false)}
+        onConfirm={(value) => {
+          setOpen(false);
+          onChange(value);
+        }}
+      />
+    </>
+  );
+};
+
 export const SleepTimerScreen: React.FC = () => {
-  const { sleepMode, saveSleepMode, setCurrentScreen } = useApp();
+  // Ends above the floating mini player while it shows, else a small gap.
+  const bottomSpace = useContentBottomSpace();
+  // Back (← and after Save) goes where Sleep timer was opened from: Now Playing or Profile.
+  const { sleepMode, saveSleepMode, setCurrentScreen, sleepTimerReturn } = useApp();
   const { colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
 
@@ -127,7 +173,7 @@ export const SleepTimerScreen: React.FC = () => {
       await saveSleepMode(draft);
       setTouched(false);
       showToast(draft.enabled ? 'Sleep mode saved' : 'Sleep mode turned off', 'success');
-      setCurrentScreen('Profile');
+      setCurrentScreen(sleepTimerReturn);
     } catch {
       showToast('Could not save sleep mode. Please try again.', 'error');
     } finally {
@@ -150,8 +196,8 @@ export const SleepTimerScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <Header title="Sleep timer" showBack onBack={() => setCurrentScreen('Profile')} />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <Header title="Sleep timer" showBack onBack={() => setCurrentScreen(sleepTimerReturn)} />
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]} showsVerticalScrollIndicator={false}>
         <View style={styles.toggleCard}>
           <View style={styles.iconContainer}>
             <Text style={styles.moon}>☾</Text>
@@ -191,7 +237,63 @@ export const SleepTimerScreen: React.FC = () => {
         )}
 
         <Text style={styles.sectionTitle}>Schedule</Text>
-        <View style={[styles.chipRow, fieldsDisabled && styles.disabled]}>
+        {/* Bedtime | Wake up side by side (each opens the time picker), the quiet hours under them. */}
+        <View style={[styles.bedtimeCard, fieldsDisabled && styles.disabled]}>
+          <View style={styles.bedtimeRow}>
+            <TimeHalf
+              icon="bedtime"
+              label="Bedtime"
+              minutes={draft.startMinutes}
+              disabled={fieldsDisabled}
+              onChange={(startMinutes) => update({ startMinutes })}
+            />
+            <View style={styles.bedtimeDivider} />
+            <TimeHalf
+              icon="wb-sunny"
+              label="Wake up"
+              minutes={draft.endMinutes}
+              disabled={fieldsDisabled}
+              onChange={(endMinutes) => update({ endMinutes })}
+            />
+          </View>
+
+          {quietMinutes > 0 && (
+            <View
+              style={styles.quietBlock}
+              accessible
+              accessibilityLabel={`${formatDuration(quietMinutes)} of quiet time, from ${formatTime(
+                draft.startMinutes,
+              )} to ${formatTime(draft.endMinutes)}`}>
+              <Text style={styles.quietTitle}>
+                <Text style={styles.quietHours}>{formatDuration(quietMinutes)}</Text> of quiet time
+              </Text>
+              <View style={styles.quietTrack}>
+                {segments.map((segment) => (
+                  <View
+                    key={segment.from}
+                    style={[
+                      styles.quietFill,
+                      {
+                        left: `${(segment.from / MINUTES_PER_DAY) * 100}%`,
+                        width: `${((segment.to - segment.from) / MINUTES_PER_DAY) * 100}%`,
+                      },
+                    ]}
+                  />
+                ))}
+              </View>
+              <View style={styles.quietTicks}>
+                {['12 AM', '6 AM', '12 PM', '6 PM', '12 AM'].map((label, index) => (
+                  <Text key={index} style={styles.quietTick}>
+                    {label}
+                  </Text>
+                ))}
+              </View>
+            </View>
+          )}
+        </View>
+
+        {/* Quick picks under the card. */}
+        <View style={[styles.chipRow, styles.presetRow, fieldsDisabled && styles.disabled]}>
           {TIME_PRESETS.map((preset) =>
             renderChip(
               `${preset.start}-${preset.end}`,
@@ -201,52 +303,6 @@ export const SleepTimerScreen: React.FC = () => {
             ),
           )}
         </View>
-        <TimeField
-          label="Start time"
-          minutes={draft.startMinutes}
-          disabled={fieldsDisabled}
-          onChange={(startMinutes) => update({ startMinutes })}
-        />
-        <TimeField
-          label="End time"
-          minutes={draft.endMinutes}
-          disabled={fieldsDisabled}
-          onChange={(endMinutes) => update({ endMinutes })}
-        />
-
-        {quietMinutes > 0 && (
-          <View
-            style={[styles.quietCard, fieldsDisabled && styles.disabled]}
-            accessible
-            accessibilityLabel={`${formatDuration(quietMinutes)} of quiet time, from ${formatTime(
-              draft.startMinutes,
-            )} to ${formatTime(draft.endMinutes)}`}>
-            <Text style={styles.quietTitle}>
-              <Text style={styles.quietHours}>{formatDuration(quietMinutes)}</Text> of quiet time
-            </Text>
-            <View style={styles.quietTrack}>
-              {segments.map((segment) => (
-                <View
-                  key={segment.from}
-                  style={[
-                    styles.quietFill,
-                    {
-                      left: `${(segment.from / MINUTES_PER_DAY) * 100}%`,
-                      width: `${((segment.to - segment.from) / MINUTES_PER_DAY) * 100}%`,
-                    },
-                  ]}
-                />
-              ))}
-            </View>
-            <View style={styles.quietTicks}>
-              {['12 AM', '6 AM', '12 PM', '6 PM', '12 AM'].map((label, index) => (
-                <Text key={index} style={styles.quietTick}>
-                  {label}
-                </Text>
-              ))}
-            </View>
-          </View>
-        )}
 
         <Text style={styles.sectionTitle}>Days</Text>
         <View style={[styles.chipRow, fieldsDisabled && styles.disabled]}>
@@ -284,8 +340,8 @@ export default SleepTimerScreen;
 
 const makeStyles = (colors: ThemeColors) => ({
   container: { flex: 1, backgroundColor: colors.background },
-  // Extra bottom space so the Save button clears the mini player.
-  content: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 140 },
+  // The bottom space comes from useContentBottomSpace (follows the mini player).
+  content: { paddingHorizontal: 20, paddingTop: 16 },
   toggleCard: {
     minHeight: 88,
     paddingHorizontal: 18,
@@ -342,14 +398,27 @@ const makeStyles = (colors: ThemeColors) => ({
   chipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   chipText: { ...theme.typography.badge, fontSize: 14, lineHeight: 18, color: colors.textDark },
   chipTextSelected: { color: colors.onPrimary },
-  quietCard: {
-    paddingHorizontal: 18,
-    paddingVertical: 14,
+  bedtimeCard: {
     borderRadius: 21,
     borderWidth: 1,
     borderColor: colors.borderLight,
     backgroundColor: colors.cardBg,
+    overflow: 'hidden' as const,
   },
+  bedtimeRow: { flexDirection: 'row' as const },
+  bedtimeDivider: { width: 1, backgroundColor: colors.borderLight },
+  timeHalf: { flex: 1, paddingHorizontal: 18, paddingVertical: 16 },
+  timeHalfPressed: { backgroundColor: colors.pillBg },
+  timeHalfHead: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 6 },
+  timeHalfLabel: { ...theme.typography.body, color: colors.textMuted },
+  timeHalfValue: { ...theme.typography.cardTitle, fontSize: 22, lineHeight: 28, color: colors.primary, marginTop: 6 },
+  quietBlock: {
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderLight,
+  },
+  presetRow: { marginTop: 13 },
   quietTitle: { ...theme.typography.body, color: colors.textMuted },
   quietHours: { ...theme.typography.section, color: colors.primary },
   quietTrack: {

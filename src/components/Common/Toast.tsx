@@ -83,9 +83,10 @@ export const Toast = () => {
 const makeStyles = (colors: ThemeColors) => ({
   toast: {
     backgroundColor: colors.toastBg,
-    paddingHorizontal: 16,
+    // Pill: fully rounded ends, a little more side room so the text clears the curve.
+    paddingHorizontal: 20,
     paddingVertical: 12,
-    borderRadius: 12,
+    borderRadius: 999,
     maxWidth: '90%' as const,
     flexDirection: 'row' as const,
     alignItems: 'center' as const,

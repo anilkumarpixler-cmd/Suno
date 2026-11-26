@@ -5,6 +5,12 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import android.util.Log
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.ReactContext
+import com.facebook.react.bridge.UiThreadUtil
+import com.facebook.react.jstasks.HeadlessJsTaskConfig
+import com.facebook.react.jstasks.HeadlessJsTaskContext
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -41,6 +47,10 @@ class SunoMediaSessionModule : Module() {
     Events("onCommand")
 
     OnCreate {
+      // A new JS runtime (reload): a card still up belongs to the old runtime's player, which is
+      // gone. Cleared, so widget / card taps reach the new app instead of a dead story. A widget's
+      // "Starting story…" hold has no state yet and is kept.
+      if (SunoMediaSessionController.state != null) SunoMediaSessionController.stop()
       SunoMediaSessionController.commandSink = sink
     }
 
@@ -71,6 +81,22 @@ class SunoMediaSessionModule : Module() {
 
     Function("stop") {
       SunoMediaSessionController.stop()
+    }
+
+    // The widget plays a story with no Suno screen: React Native runs JS timers then only while a
+    // headless JS task is active. This starts `taskKey` (registered with AppRegistry) without a
+    // timeout; it ends when its JS promise resolves (the widget player stopped).
+    Function("keepJsAwake") { taskKey: String ->
+      val reactContext = appContext.reactContext as? ReactContext ?: return@Function false
+      UiThreadUtil.runOnUiThread {
+        try {
+          HeadlessJsTaskContext.getInstance(reactContext)
+            .startTask(HeadlessJsTaskConfig(taskKey, Arguments.createMap(), 0, true))
+        } catch (e: Exception) {
+          Log.w("SunoMediaSession", "Could not start $taskKey", e)
+        }
+      }
+      true
     }
 
     Function("requestRecordingFocus") {

@@ -1,3 +1,4 @@
+import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import React from 'react';
 import { Pressable, ScrollView, Text, useColorScheme, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -5,7 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Header } from '@/components/Common/header';
 import { useApp } from '@/Context/AppContext';
-import { accents, buildPalette, theme, THEME_ACCENTS, ThemeAccent, ThemeColors } from '@/Theme/Index';
+import { accents, theme, THEME_ACCENTS, ThemeAccent, ThemeColors } from '@/Theme/Index';
 import {
   AppearanceMode,
   appearanceLabel,
@@ -23,26 +24,15 @@ const options: Array<{ mode: AppearanceMode; subtitle: string; icon: keyof typeo
   { mode: 'system', subtitle: 'Follows phone', icon: 'smartphone' },
 ];
 
-/** A tiny screen in one scheme's colors (with the chosen theme color), for the mode tiles. */
-const MiniScreen: React.FC<{ colors: ThemeColors; style?: object }> = ({ colors, style }) => (
-  <View style={[{ flex: 1, backgroundColor: colors.background, padding: 6, gap: 4 }, style]}>
-    <View style={{ height: 14, borderRadius: 4, backgroundColor: colors.cardBg }} />
-    <View style={{ height: 10, width: '70%', borderRadius: 4, backgroundColor: colors.cardBg }} />
-    <View style={{ flex: 1, justifyContent: 'flex-end', alignItems: 'flex-end' }}>
-      <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: colors.primary }} />
-    </View>
-  </View>
-);
-
 export const AppearanceScreen: React.FC = () => {
+  // Ends above the floating mini player while it shows, else a small gap.
+  const bottomSpace = useContentBottomSpace();
   const { setCurrentScreen } = useApp();
   const { mode, setMode, scheme, accent, setAccent, colors, gradients } = useAppTheme();
   const deviceScheme = useColorScheme();
   const styles = useThemedStyles(makeStyles);
 
   const deviceLabel = deviceScheme === 'dark' ? 'Dark' : 'Light';
-  const lightColors = buildPalette('light', accent).colors;
-  const darkColors = buildPalette('dark', accent).colors;
   const isDefault = mode === DEFAULT_MODE && accent === DEFAULT_ACCENT;
 
   const resetToDefault = () => {
@@ -53,7 +43,7 @@ export const AppearanceScreen: React.FC = () => {
   return (
     <SafeAreaView style={styles.container}>
       <Header title="Appearance" showBack onBack={() => setCurrentScreen('Profile')} />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]} showsVerticalScrollIndicator={false}>
         {/* Drawn with the live theme, so it changes the moment a mode or color is picked. */}
         <View
           style={styles.previewCard}
@@ -89,51 +79,47 @@ export const AppearanceScreen: React.FC = () => {
           </View>
         </View>
 
-        <View style={styles.modeRow} accessibilityRole="radiogroup" accessibilityLabel="Appearance">
-          {options.map((option) => {
+        {/* Closer to the preview than the other section titles (SectionTitle's top margin). */}
+        <Text style={styles.modeSectionTitle}>Mode</Text>
+        {/* A settings-style list: one row per mode, a radio on the right of each. */}
+        <View style={styles.modeList} accessibilityRole="radiogroup" accessibilityLabel="Appearance">
+          {options.map((option, index) => {
             const selected = option.mode === mode;
             const title = appearanceLabel(option.mode);
             const subtitle = option.mode === 'system' ? `Now ${deviceLabel}` : option.subtitle;
 
             return (
-              <Pressable
-                key={option.mode}
-                style={[styles.modeTile, selected && styles.modeTileSelected]}
-                onPress={() => setMode(option.mode)}
-                accessibilityRole="radio"
-                // Radios are read by `checked` ("checked" / "not checked"), not `selected`.
-                accessibilityState={{ checked: selected }}
-                accessibilityLabel={`${title}, ${subtitle}`}>
-                <View style={styles.miniFrame}>
-                  {option.mode === 'system' ? (
-                    // Half light, half dark: it follows the phone.
-                    <View style={styles.miniSplit}>
-                      <MiniScreen colors={lightColors} />
-                      <MiniScreen colors={darkColors} />
-                    </View>
-                  ) : (
-                    <MiniScreen colors={option.mode === 'dark' ? darkColors : lightColors} />
-                  )}
-                  {selected && (
-                    <View style={styles.selectedIndicator}>
-                      <MaterialIcons name="check" size={16} color={colors.onPrimary} />
-                    </View>
-                  )}
-                </View>
-                <View style={styles.modeLabelRow}>
+              <View key={option.mode}>
+                {index > 0 ? <View style={styles.modeDivider} /> : null}
+                <Pressable
+                  style={({ pressed }) => [styles.modeRow, pressed && styles.modeRowPressed]}
+                  onPress={() => setMode(option.mode)}
+                  accessibilityRole="radio"
+                  // Radios are read by `checked` ("checked" / "not checked"), not `selected`.
+                  accessibilityState={{ checked: selected }}
+                  accessibilityLabel={`${title}, ${subtitle}`}>
+                  <View style={[styles.modeIcon, selected && styles.modeIconSelected]}>
+                    <MaterialIcons
+                      name={option.icon}
+                      size={22}
+                      color={selected ? colors.primary : colors.textDark}
+                    />
+                  </View>
+                  <View style={styles.modeText}>
+                    <Text style={[styles.modeTitle, selected && styles.modeTitleSelected]} numberOfLines={1}>
+                      {title}
+                    </Text>
+                    <Text style={styles.modeSubtitle} numberOfLines={1}>
+                      {subtitle}
+                    </Text>
+                  </View>
                   <MaterialIcons
-                    name={option.icon}
-                    size={16}
+                    name={selected ? 'radio-button-checked' : 'radio-button-unchecked'}
+                    size={24}
                     color={selected ? colors.primary : colors.textMuted}
                   />
-                  <Text style={[styles.modeTitle, selected && styles.modeTitleSelected]} numberOfLines={1}>
-                    {title}
-                  </Text>
-                </View>
-                <Text style={styles.modeSubtitle} numberOfLines={1}>
-                  {subtitle}
-                </Text>
-              </Pressable>
+                </Pressable>
+              </View>
             );
           })}
         </View>
@@ -180,7 +166,7 @@ export const AppearanceScreen: React.FC = () => {
           accessibilityState={{ disabled: isDefault }}
           accessibilityLabel="Reset to default: Match device and Purple">
           <MaterialIcons name="restart-alt" size={20} color={colors.primary} />
-          <Text style={styles.resetText}>Reset to default</Text>
+          <Text style={styles.resetText}> Reset to default</Text>
         </Pressable>
       </ScrollView>
     </SafeAreaView>
@@ -191,12 +177,11 @@ export default AppearanceScreen;
 
 const makeStyles = (colors: ThemeColors) => ({
   container: { flex: 1, backgroundColor: colors.background },
-  // Extra bottom space so the list clears the mini player.
-  content: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 140 },
+  // The bottom space comes from useContentBottomSpace (follows the mini player).
+  content: { paddingHorizontal: 20, paddingTop: 8 },
   previewCard: {
-    padding: 12,
-    gap: 10,
-    marginBottom: 16,
+    padding: 10,
+    gap: 8,
     borderRadius: 21,
     borderWidth: 1,
     borderColor: colors.borderLight,
@@ -256,46 +241,41 @@ const makeStyles = (colors: ThemeColors) => ({
   },
   previewFill: { width: '40%' as const, height: '100%' as const, backgroundColor: colors.primary },
   previewTime: { ...theme.typography.caption, color: colors.playerMuted },
-  modeRow: { flexDirection: 'row' as const, gap: 10, marginBottom: 8 },
-  modeTile: {
-    flex: 1,
-    padding: 8,
-    paddingBottom: 10,
-    borderRadius: 18,
+  modeSectionTitle: {
+    ...theme.typography.section,
+    color: colors.textDark,
+    marginTop: 18,
+    marginBottom: 12,
+  },
+  modeList: {
+    borderRadius: 21,
     borderWidth: 1,
     borderColor: colors.borderLight,
     backgroundColor: colors.cardBg,
-  },
-  // Same outer size selected or not (1 + 1 vs 2), so the row doesn't shift.
-  modeTileSelected: { borderColor: colors.primary, borderWidth: 2, padding: 7, paddingBottom: 9 },
-  miniFrame: {
-    height: 72,
-    borderRadius: 10,
     overflow: 'hidden' as const,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
   },
-  miniSplit: { flex: 1, flexDirection: 'row' as const },
-  modeLabelRow: {
+  modeRow: {
+    minHeight: 68,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
-    gap: 4,
-    marginTop: 8,
   },
-  modeTitle: { ...theme.typography.badge, fontSize: 13, color: colors.textDark, flexShrink: 1 },
-  modeTitleSelected: { color: colors.primary },
-  modeSubtitle: { ...theme.typography.caption, color: colors.textMuted, marginTop: 2 },
-  selectedIndicator: {
-    position: 'absolute' as const,
-    top: 4,
-    right: 4,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: colors.success,
+  modeRowPressed: { backgroundColor: colors.pillBg },
+  modeDivider: { height: 1, backgroundColor: colors.borderLight, marginLeft: 70 },
+  modeIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.pillBg,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
+  modeIconSelected: { backgroundColor: colors.purpleLightBg },
+  modeText: { flex: 1, minWidth: 0, marginHorizontal: 14 },
+  modeTitle: { ...theme.typography.section, color: colors.textDark },
+  modeTitleSelected: { color: colors.primary },
+  modeSubtitle: { ...theme.typography.caption, color: colors.textMuted, marginTop: 2 },
   swatchCard: {
     paddingVertical: 18,
     paddingHorizontal: 8,

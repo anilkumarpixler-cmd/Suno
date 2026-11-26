@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
-index 992239b..91e3d32 100644
+index 992239b..25926e3 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
 @@ -43,13 +43,16 @@ import kotlinx.coroutines.runBlocking
@@ -20,7 +20,7 @@ index 992239b..91e3d32 100644
  
    private val players = ConcurrentHashMap<String, AudioPlayer>()
    private val recorders = ConcurrentHashMap<String, AudioRecorder>()
-@@ -133,7 +136,20 @@ class AudioModule : Module() {
+@@ -133,29 +136,49 @@ class AudioModule : Module() {
    }
  
    private fun shouldReleaseFocus(): Boolean {
@@ -33,16 +33,26 @@ index 992239b..91e3d32 100644
 +  }
 +
 +  // Suno: playback that resumes by itself (after buffering) takes focus back, so other apps pause.
++  // Asked every time playback starts (play, resume, seek, next chunk), not only when the flag says
++  // it's missing: the flag can stay set after the focus went, and Suno then played without it, so a
++  // music app starting later played together with it. Asking while holding focus changes nothing.
 +  private fun onPlayingChanged(isPlaying: Boolean) {
 +    if (isPlaying) {
-+      if (!focusAcquired) requestAudioFocus()
++      requestAudioFocus(force = true)
 +    } else if (shouldReleaseFocus()) {
 +      releaseAudioFocus()
 +    }
    }
  
    private fun shouldPlayInSilentMode(): Boolean {
-@@ -145,17 +161,20 @@ class AudioModule : Module() {
+     return playsInSilentMode || audioManager.ringerMode == AudioManager.RINGER_MODE_NORMAL
+   }
+ 
+-  private fun requestAudioFocus() {
+-    if (focusAcquired || !audioEnabled || interruptionMode == InterruptionMode.MIX_WITH_OTHERS) {
++  /** `force` (Suno): asks even if the flag says focus is held, so it really is held. */
++  private fun requestAudioFocus(force: Boolean = false) {
++    if ((focusAcquired && !force) || !audioEnabled || interruptionMode == InterruptionMode.MIX_WITH_OTHERS) {
        return
      }
  
@@ -65,7 +75,7 @@ index 992239b..91e3d32 100644
              .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
              .build()
          )
-@@ -169,7 +188,7 @@ class AudioModule : Module() {
+@@ -169,7 +192,7 @@ class AudioModule : Module() {
      } else {
        @Suppress("DEPRECATION")
        val requestType = if (interruptionMode == InterruptionMode.DO_NOT_MIX) {
@@ -74,7 +84,7 @@ index 992239b..91e3d32 100644
        } else {
          AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
        }
-@@ -362,11 +381,7 @@ class AudioModule : Module() {
+@@ -362,11 +385,7 @@ class AudioModule : Module() {
              updateInterval,
              bufferDurationMs
            )
@@ -87,7 +97,7 @@ index 992239b..91e3d32 100644
            players[player.id] = player
            player
          }
-@@ -482,6 +497,9 @@ class AudioModule : Module() {
+@@ -482,6 +501,9 @@ class AudioModule : Module() {
  
        Function("pause") { player: AudioPlayer ->
          runOnMain {
@@ -97,7 +107,7 @@ index 992239b..91e3d32 100644
            player.ref.pause()
          }
        }
-@@ -684,11 +702,7 @@ class AudioModule : Module() {
+@@ -684,11 +706,7 @@ class AudioModule : Module() {
              }
            }
            playlist.loadInitialPlaylist()

@@ -13,3 +13,8 @@ android {
     versionName "1.0.0"
   }
 }
+
+dependencies {
+  // keepJsAwake: a headless JS task keeps JS timers running while the widget plays a story.
+  implementation 'com.facebook.react:react-android'
+}

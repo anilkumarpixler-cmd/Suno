@@ -1,6 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getAccountOwner } from '../services/deviceId';
 import { Story } from '../Types';
 
+// Every key below is kept per account (`@suno_stories:user-5`), so on a shared phone one
+// user's favorites, deleted stories and cloned audio never show for another.
 export const STORIES_STORAGE_KEY = '@suno_stories';
 // Ids of deleted stories: server stories come from the server, not storage, and would
 // otherwise come back on the next start (the server has no delete).
@@ -10,6 +13,9 @@ const DELETED_STORIES_STORAGE_KEY = '@suno_deleted_stories';
 const STORY_CHANGES_STORAGE_KEY = '@suno_story_changes';
 
 export type StoryChanges = Record<string, Partial<Story>>;
+
+/** The account's own copy of a key. */
+const keyFor = (base: string, owner: string) => `${base}:${owner}`;
 
 const logStorageError = (operation: string, error: unknown) => {
   if (__DEV__) console.error(`Unable to ${operation} stories`, error);
@@ -24,9 +30,56 @@ const queueWrite = <T>(write: () => Promise<T>): Promise<T> => {
   return result;
 };
 
-const readStoryChanges = async (): Promise<StoryChanges | null> => {
+// Older builds kept one copy for the whole phone. It moves, once, to the account signed in when
+// this build first runs (its data, or a mix nobody can split), so nobody loses their favorites.
+const LEGACY_KEYS = [STORIES_STORAGE_KEY, STORY_CHANGES_STORAGE_KEY, DELETED_STORIES_STORAGE_KEY];
+let legacyMigration: Promise<void> | null = null;
+
+const migrateLegacy = (owner: string): Promise<void> => {
+  legacyMigration ??= queueWrite(async () => {
+    try {
+      const present = (await AsyncStorage.multiGet(LEGACY_KEYS)).filter(
+        (entry): entry is [string, string] => entry[1] !== null,
+      );
+      if (present.length === 0) return;
+      const owned = await AsyncStorage.multiGet(present.map(([key]) => keyFor(key, owner)));
+      // The account's own copy wins: it is newer than the phone-wide one.
+      const toCopy = present.filter((_, index) => owned[index][1] === null);
+      if (toCopy.length > 0) {
+        await AsyncStorage.multiSet(toCopy.map(([key, value]) => [keyFor(key, owner), value]));
+      }
+      await AsyncStorage.multiRemove(present.map(([key]) => key));
+    } catch (error) {
+      logStorageError('move older', error);
+      // Tried again on the next read or write.
+      legacyMigration = null;
+    }
+  });
+  return legacyMigration;
+};
+
+/** The signed-in account, its older phone-wide data moved in first. null: signed out. */
+const accountForRead = async (): Promise<string | null> => {
+  const owner = getAccountOwner();
+  if (owner) await migrateLegacy(owner);
+  return owner;
+};
+
+/**
+ * Runs `write` for the account signed in at the call, also when it finishes after a log out
+ * (cloned audio arriving late), so it never lands in the next account. Signed out: not saved.
+ */
+const queueAccountWrite = (write: (owner: string) => Promise<boolean>): Promise<boolean> => {
+  const owner = getAccountOwner();
+  if (!owner) return Promise.resolve(false);
+  // Queued ahead of the write (never awaited inside it, which would wait on itself).
+  void migrateLegacy(owner);
+  return queueWrite(() => write(owner));
+};
+
+const readStoryChanges = async (owner: string): Promise<StoryChanges | null> => {
   try {
-    const value = await AsyncStorage.getItem(STORY_CHANGES_STORAGE_KEY);
+    const value = await AsyncStorage.getItem(keyFor(STORY_CHANGES_STORAGE_KEY, owner));
     const parsed: unknown = value ? JSON.parse(value) : {};
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as StoryChanges)
@@ -37,11 +90,14 @@ const readStoryChanges = async (): Promise<StoryChanges | null> => {
   }
 };
 
-export const getStoryChanges = async (): Promise<StoryChanges> => (await readStoryChanges()) || {};
+export const getStoryChanges = async (): Promise<StoryChanges> => {
+  const owner = await accountForRead();
+  return owner ? (await readStoryChanges(owner)) || {} : {};
+};
 
-const readStories = async (): Promise<Story[] | null> => {
+const readStories = async (owner: string): Promise<Story[] | null> => {
   try {
-    const value = await AsyncStorage.getItem(STORIES_STORAGE_KEY);
+    const value = await AsyncStorage.getItem(keyFor(STORIES_STORAGE_KEY, owner));
     if (!value) return [];
 
     const parsed: unknown = JSON.parse(value);
@@ -52,18 +108,35 @@ const readStories = async (): Promise<Story[] | null> => {
   }
 };
 
-export const getStories = async (): Promise<Story[]> => (await readStories()) || [];
+export const getStories = async (): Promise<Story[]> => {
+  const owner = await accountForRead();
+  return owner ? (await readStories(owner)) || [] : [];
+};
 
-export const saveStory = (story: Story): Promise<boolean> => queueWrite(async () => {
+const readDeletedIds = async (owner: string): Promise<string[]> => {
   try {
-    const stories = await readStories();
+    const value = await AsyncStorage.getItem(keyFor(DELETED_STORIES_STORAGE_KEY, owner));
+    const parsed: unknown = value ? JSON.parse(value) : [];
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch (error) {
+    logStorageError('read deleted', error);
+    return [];
+  }
+};
+
+export const saveStory = (story: Story): Promise<boolean> => queueAccountWrite(async (owner) => {
+  try {
+    const stories = await readStories(owner);
     if (!stories) return false;
 
     const storyToSave = {
       ...story,
       id: story.id || `s_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     };
-    await AsyncStorage.setItem(STORIES_STORAGE_KEY, JSON.stringify([storyToSave, ...stories]));
+    await AsyncStorage.setItem(
+      keyFor(STORIES_STORAGE_KEY, owner),
+      JSON.stringify([storyToSave, ...stories]),
+    );
     return true;
   } catch (error) {
     logStorageError('save', error);
@@ -76,51 +149,52 @@ export const getStoryById = async (id: string): Promise<Story | null> => {
   return stories.find((story) => story.id === id) || null;
 };
 
-export const updateStory = (id: string, updates: Partial<Story>): Promise<boolean> => queueWrite(async () => {
-  try {
-    const stories = await readStories();
-    if (!stories) return false;
+export const updateStory = (id: string, updates: Partial<Story>): Promise<boolean> =>
+  queueAccountWrite(async (owner) => {
+    try {
+      const stories = await readStories(owner);
+      if (!stories) return false;
 
-    if (stories.some((story) => story.id === id)) {
-      const updatedStories = stories.map((story) => (
-        story.id === id ? { ...story, ...updates, id } : story
-      ));
-      await AsyncStorage.setItem(STORIES_STORAGE_KEY, JSON.stringify(updatedStories));
+      if (stories.some((story) => story.id === id)) {
+        const updatedStories = stories.map((story) => (
+          story.id === id ? { ...story, ...updates, id } : story
+        ));
+        await AsyncStorage.setItem(keyFor(STORIES_STORAGE_KEY, owner), JSON.stringify(updatedStories));
+        return true;
+      }
+
+      // A late write (progress, cloned audio) for a deleted story must not leave an entry behind.
+      if ((await readDeletedIds(owner)).includes(id)) return false;
+
+      // Built-in story: keep the change on its own.
+      const changes = await readStoryChanges(owner);
+      if (!changes) return false;
+      await AsyncStorage.setItem(
+        keyFor(STORY_CHANGES_STORAGE_KEY, owner),
+        JSON.stringify({ ...changes, [id]: { ...changes[id], ...updates } }),
+      );
       return true;
+    } catch (error) {
+      logStorageError('update', error);
+      return false;
     }
+  });
 
-    // A late write (progress, cloned audio) for a deleted story must not leave an entry behind.
-    if ((await getDeletedStoryIds()).includes(id)) return false;
-
-    // Built-in story: keep the change on its own.
-    const changes = await readStoryChanges();
-    if (!changes) return false;
-    await AsyncStorage.setItem(
-      STORY_CHANGES_STORAGE_KEY,
-      JSON.stringify({ ...changes, [id]: { ...changes[id], ...updates } }),
-    );
-    return true;
-  } catch (error) {
-    logStorageError('update', error);
-    return false;
-  }
-});
-
-export const deleteStory = (id: string): Promise<boolean> => queueWrite(async () => {
+export const deleteStory = (id: string): Promise<boolean> => queueAccountWrite(async (owner) => {
   try {
-    const stories = await readStories();
+    const stories = await readStories(owner);
     if (!stories) return false;
 
     await AsyncStorage.setItem(
-      STORIES_STORAGE_KEY,
+      keyFor(STORIES_STORAGE_KEY, owner),
       JSON.stringify(stories.filter((story) => story.id !== id)),
     );
     // A built-in story's saved favorite / progress / audio goes with it.
-    const changes = await readStoryChanges();
+    const changes = await readStoryChanges(owner);
     if (changes && changes[id]) {
       const rest = { ...changes };
       delete rest[id];
-      await AsyncStorage.setItem(STORY_CHANGES_STORAGE_KEY, JSON.stringify(rest));
+      await AsyncStorage.setItem(keyFor(STORY_CHANGES_STORAGE_KEY, owner), JSON.stringify(rest));
     }
     return true;
   } catch (error) {
@@ -130,21 +204,18 @@ export const deleteStory = (id: string): Promise<boolean> => queueWrite(async ()
 });
 
 export const getDeletedStoryIds = async (): Promise<string[]> => {
-  try {
-    const value = await AsyncStorage.getItem(DELETED_STORIES_STORAGE_KEY);
-    const parsed: unknown = value ? JSON.parse(value) : [];
-    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
-  } catch (error) {
-    logStorageError('read deleted', error);
-    return [];
-  }
+  const owner = await accountForRead();
+  return owner ? readDeletedIds(owner) : [];
 };
 
-export const markStoryDeleted = (id: string): Promise<boolean> => queueWrite(async () => {
+export const markStoryDeleted = (id: string): Promise<boolean> => queueAccountWrite(async (owner) => {
   try {
-    const ids = await getDeletedStoryIds();
+    const ids = await readDeletedIds(owner);
     if (ids.includes(id)) return true;
-    await AsyncStorage.setItem(DELETED_STORIES_STORAGE_KEY, JSON.stringify([...ids, id]));
+    await AsyncStorage.setItem(
+      keyFor(DELETED_STORIES_STORAGE_KEY, owner),
+      JSON.stringify([...ids, id]),
+    );
     return true;
   } catch (error) {
     logStorageError('mark deleted', error);
@@ -152,9 +223,15 @@ export const markStoryDeleted = (id: string): Promise<boolean> => queueWrite(asy
   }
 });
 
+/** The signed-in account's saved stories and changes (its deleted ids stay). */
 export const clearStories = async (): Promise<boolean> => {
   try {
-    await AsyncStorage.multiRemove([STORIES_STORAGE_KEY, STORY_CHANGES_STORAGE_KEY]);
+    const owner = await accountForRead();
+    if (!owner) return false;
+    await AsyncStorage.multiRemove([
+      keyFor(STORIES_STORAGE_KEY, owner),
+      keyFor(STORY_CHANGES_STORAGE_KEY, owner),
+    ]);
     return true;
   } catch (error) {
     logStorageError('clear', error);

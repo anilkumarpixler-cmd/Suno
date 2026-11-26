@@ -85,9 +85,10 @@ internal object SunoMediaSessionController {
     commandSink?.invoke(mapOf<String, Any?>("action" to action) + extras)
   }
 
-  /** A command from outside the service (expo-audio's session), in the same order as the rest. */
-  fun dispatchFromMain(action: String) {
-    mainHandler.post { dispatch(action) }
+  /** A command from outside the service (expo-audio's session, the home screen widget), in the
+   * same order as the rest. */
+  fun dispatchFromMain(action: String, extras: Map<String, Any?> = emptyMap()) {
+    mainHandler.post { dispatch(action, extras) }
   }
 
   internal fun attach(service: SunoMediaSessionService) {
@@ -100,8 +101,18 @@ internal object SunoMediaSessionController {
     isStarting = false
   }
 
-  private fun startService(context: Context) {
-    val intent = Intent(context, SunoMediaSessionService::class.java)
+  /**
+   * A home screen widget tap while no story card is up: the card starts now ("Starting story…"),
+   * while Android still allows a foreground service for this tap, and JS fills it in once the
+   * story plays. Called on the main thread, from the widget's receiver.
+   */
+  fun holdForWidget(context: Context) {
+    if (state != null || serviceRef?.get() != null || isStarting) return
+    startService(context.applicationContext, SunoMediaSessionService.ACTION_HOLD)
+  }
+
+  private fun startService(context: Context, action: String? = null) {
+    val intent = Intent(context, SunoMediaSessionService::class.java).setAction(action)
     try {
       isStarting = true
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

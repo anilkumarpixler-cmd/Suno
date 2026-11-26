@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { showToast } from '../components/Common/Toast';
+import { store } from '../store';
 import {
   DEFAULT_SLEEP_MODE,
   formatTime,
@@ -26,8 +27,6 @@ export const showSleepToast = (message: string) =>
 
 type UseSleepModeArgs = {
   isPlaying: boolean;
-  /** Playback progress; changes while playing, which re-checks the schedule. */
-  currentTime: number;
   /** Pauses playback when the sleep window starts. */
   onSleep: () => void;
 };
@@ -39,7 +38,7 @@ type UseSleepModeArgs = {
  * also checked on every playback progress update, which keeps arriving from native events
  * (expo-audio status, expo-speech word boundaries).
  */
-export const useSleepMode = ({ isPlaying, currentTime, onSleep }: UseSleepModeArgs) => {
+export const useSleepMode = ({ isPlaying, onSleep }: UseSleepModeArgs) => {
   const [sleepMode, setSleepModeState] = useState<SleepModeSettings>(DEFAULT_SLEEP_MODE);
 
   const sleepModeRef = useRef(sleepMode);
@@ -79,6 +78,8 @@ export const useSleepMode = ({ isPlaying, currentTime, onSleep }: UseSleepModeAr
   /** Pauses playback if it is running inside the sleep window. */
   const enforce = () => {
     if (!isPlayingRef.current || !isSleepTimeNow()) return;
+    // Once: more progress updates may come before the pause re-renders.
+    isPlayingRef.current = false;
     onSleepRef.current();
     // This toast doubles as the start announcement.
     upcomingRef.current = null;
@@ -90,8 +91,19 @@ export const useSleepMode = ({ isPlaying, currentTime, onSleep }: UseSleepModeAr
     if (!sleepMode.enabled || !isPlaying) return;
     enforce();
     const interval = setInterval(enforce, FOREGROUND_CHECK_MS);
-    return () => clearInterval(interval);
-  }, [sleepMode, isPlaying, currentTime]);
+    // Every progress update (the clock is in the store, so this hook doesn't redraw on it).
+    let lastTime = store.getState().playback.currentTime;
+    const unsubscribe = store.subscribe(() => {
+      const time = store.getState().playback.currentTime;
+      if (time === lastTime) return;
+      lastTime = time;
+      enforce();
+    });
+    return () => {
+      clearInterval(interval);
+      unsubscribe();
+    };
+  }, [sleepMode, isPlaying]);
 
   // Heads-ups at 5 and 2 minutes before, then one at the start; each once per upcoming start.
   // Runs on a JS timer, i.e. only while the app is open, which is also the only time a toast can

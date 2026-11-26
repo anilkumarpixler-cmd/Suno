@@ -35,6 +35,7 @@ declare class SunoMediaSessionModule extends NativeModule<SunoMediaSessionEvents
   stop(): void;
   requestRecordingFocus(): boolean;
   abandonRecordingFocus(): void;
+  keepJsAwake(taskKey: string): boolean;
 }
 
 // Android only. Missing on iOS, web, Expo Go and dev clients built before this module existed.
@@ -63,6 +64,12 @@ export const requestRecordingFocus = () => {
 export const abandonRecordingFocus = () => {
   nativeModule?.abandonRecordingFocus?.();
 };
+
+/**
+ * Starts the headless JS task `taskKey` (registered with AppRegistry), which runs until its promise
+ * resolves: JS timers keep running meanwhile, also with no Suno screen. False where unavailable.
+ */
+export const keepJsAwake = (taskKey: string): boolean => nativeModule?.keepJsAwake?.(taskKey) ?? false;
 
 export const addDeviceMediaSessionListener = (
   listener: (command: DeviceMediaCommand) => void,

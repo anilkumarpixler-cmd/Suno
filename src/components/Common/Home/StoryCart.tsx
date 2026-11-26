@@ -5,6 +5,8 @@ import { Story, Voice } from '../../../Types';
 import { borderRadius, spacing, theme, ThemeColors } from '../../../Theme/Index';
 import { useAppTheme, useThemedStyles } from '../../../Theme/ThemeProvider';
 import { StoryArt } from '../StoryArt';
+import { useAppSelector } from '../../../store';
+import { wordStartIndex } from '../../../storage/searchHistory';
 
 type StoryCardProps = {
   story: Story;
@@ -18,10 +20,11 @@ type StoryCardProps = {
   highlight?: string;
 };
 
-/** The story text from a little before `word` ("…" when cut), so the found word is on screen. */
+/** The story text from a little before `word` ("…" when cut), so the found word is on screen.
+ * The same place Search matched: the start of a word, never inside one ("gravity" for "ravi"). */
 const textAroundWord = (text: string, word: string) => {
   const flat = text.replace(/\s+/g, ' ').trim();
-  const at = flat.toLowerCase().indexOf(word.toLowerCase());
+  const at = wordStartIndex(flat.toLowerCase(), word.toLowerCase());
   if (at < 0) return null;
   let start = Math.max(0, at - 40);
   if (start > 0) {
@@ -54,6 +57,11 @@ export const StoryCard: React.FC<StoryCardProps> = ({
   const preview =
     !story.description || story.script.startsWith(story.description) ? story.script : story.description;
   const found = highlight ? textAroundWord(story.script || '', highlight) : null;
+  // Continue bar: this session's live progress (Redux playback clock), else what the story carries.
+  // Only the card of the story whose progress moves redraws on a tick.
+  const live = useAppSelector((state) => (isContinue ? state.playback.progressByStory[story.id] : undefined));
+  const progress = live?.progress ?? story.progress;
+  const progressDuration = live?.progressDuration || story.progressDuration;
 
   return (
     <View style={[styles.card, isContinue && styles.continueCard]}>
@@ -83,7 +91,7 @@ export const StoryCard: React.FC<StoryCardProps> = ({
           <Text style={styles.meta} numberOfLines={1}>
             {narratorLabel} · {story.category}
           </Text>
-          {isContinue && story.progress > 0 ? (
+          {isContinue && progress > 0 ? (
             <View style={styles.progressTrack}>
               <View
                 style={[
@@ -92,7 +100,7 @@ export const StoryCard: React.FC<StoryCardProps> = ({
                     // Same voice as the progress; older saves without it use the story's length.
                     width: `${Math.min(
                       100,
-                      (story.progress / Math.max(1, story.progressDuration || story.duration)) * 100,
+                      (progress / Math.max(1, progressDuration || story.duration)) * 100,
                     )}%`,
                   },
                 ]}

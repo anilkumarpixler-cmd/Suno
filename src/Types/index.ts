@@ -86,10 +86,16 @@ export type RootScreen =
   | 'NowPlaying'
   | 'AddVoice'
   | 'Favorites'
+  | 'Recent'
   | 'Albums'
   | 'SleepTimer'
   | 'Appearance'
   | 'GenerationLoader'
   | 'Login'
   | 'Signup'
-  | 'Account';
+  | 'Account'
+  | 'AccountEdit'
+  | 'Security'
+  | 'ChangePassword'
+  | 'About'
+  | 'Help';

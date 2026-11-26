@@ -1,17 +1,22 @@
+import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import React, { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActiveDot } from '@/components/Common/ActiveDot';
 import { Header } from '@/components/Common/header';
-import { showToast } from '@/components/Common/Toast';
+import { ProfileMoreMenu } from '@/components/Common/ProfileMoreMenu';
+import { ProfileCardModal } from '@/modal/profileCardModal';
+import { ProfileQrModal } from '@/modal/profileQrModal';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
+import { useAccountSwitcher } from '@/hooks/useAccountSwitcher';
 import { ConfirmModal } from '@/modal/confirmModal';
 import { theme, ThemeColors } from '@/Theme/Index';
 import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
 
-/** A settings-style row: icon and label on the left, the value on the right. */
-const DetailRow: React.FC<{
+/** A settings-style row: icon and label on the left, the value on the right (also About). */
+export const DetailRow: React.FC<{
   icon: keyof typeof MaterialIcons.glyphMap;
   label: string;
   value: string;
@@ -30,41 +35,80 @@ const DetailRow: React.FC<{
   );
 };
 
-/** The signed-in account's details (read-only: the server has no way to change them yet). */
+/** The signed-in account's details. Edit profile opens Edit account, where the name can be changed
+ * (saved on this phone). */
 export const AccountScreen: React.FC = () => {
-  const { setCurrentScreen, closePlayer } = useApp();
-  const { user, logout } = useAuth();
+  // Ends above the floating mini player while it shows, else a small gap.
+  const bottomSpace = useContentBottomSpace();
+  const { setCurrentScreen } = useApp();
+  const { user } = useAuth();
+  // The same Log out as Profile: only this account; with another saved it becomes active and the
+  // app goes back to Profile, so this page never shows the next person's details.
+  const { logoutCurrent, logoutMessage } = useAccountSwitcher();
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
-//  const [logoutVisible, setLogoutVisible] = useState(false);
-
-  const name = user?.username || '';
+  const [logoutVisible, setLogoutVisible] = useState(false);
+  // Header ⋮ → Share profile: the share card.
+  const [shareVisible, setShareVisible] = useState(false);
+  // Header ⋮ → Show QR code.
+  const [qrVisible, setQrVisible] = useState(false);
+  const name = user?.name || '';
   const initial = (name || user?.email || '?').charAt(0).toUpperCase();
 
-  // const handleLogout = () => {
-  //   setLogoutVisible(false);
-  //   closePlayer();
-  //   void logout().then(() => showToast('Logged out', 'success'));
-  // };
+  const handleLogout = () => {
+    setLogoutVisible(false);
+    logoutCurrent();
+  };
 
   return (
     <SafeAreaView style={styles.container}>
-      <Header title="My account" showBack onBack={() => setCurrentScreen('Profile')} />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.userRow}>
+      <Header
+        title="My Account"
+        showBack
+        onBack={() => setCurrentScreen('Profile')}
+        rightElement={
+          user ? (
+            <ProfileMoreMenu
+              name={name || user.email || 'Your account'}
+              email={user.email ?? ''}
+              onShare={() => setShareVisible(true)}
+              onShowQr={() => setQrVisible(true)}
+            />
+          ) : null
+        }
+      />
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]} showsVerticalScrollIndicator={false}>
+        {/* Profile header card: the avatar, name and email centred, with Edit profile inside. */}
+        <View style={styles.profileCard}>
           <View style={styles.avatar}>
             <Text style={styles.avatarText}>{initial}</Text>
+            {/* The account in use (as on Home and Profile). */}
+            {/* Moved in from the corner: on a big circle the corner is off its edge. */}
+            {user ? (
+              <View style={styles.dotSpot} pointerEvents="none">
+                <ActiveDot size={18} ringColor={colors.cardBg} />
+              </View>
+            ) : null}
           </View>
-          <View style={styles.userText}>
-            <Text style={styles.userName} numberOfLines={1}>
-              {name || 'Your account'}
+          <Text style={styles.userName} numberOfLines={1}>
+            {name || 'Your account'}
+          </Text>
+          {Boolean(user?.email) && (
+            <Text style={styles.userEmail} numberOfLines={1}>
+              {user?.email}
             </Text>
-            {Boolean(user?.email) && (
-              <Text style={styles.userEmail} numberOfLines={1}>
-                {user?.email}
-              </Text>
-            )}
-          </View>
+          )}
+          {user ? (
+            <Pressable
+              style={({ pressed }) => [styles.editButton, pressed && styles.rowPressed]}
+              onPress={() => setCurrentScreen('AccountEdit')}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Edit profile">
+              <MaterialIcons name="edit" size={18} color={colors.primary} />
+              <Text style={styles.editText}>Edit profile</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         <Text style={styles.sectionLabel}>ACCOUNT DETAILS</Text>
@@ -79,10 +123,10 @@ export const AccountScreen: React.FC = () => {
           <DetailRow icon="mail-outline" label="Email" value={user?.email ?? '—'} />
         </View>
         {!name && (
-          <Text style={styles.hint}>Log out and log in again to show your name.</Text>
+          <Text style={styles.hint}>Tap Edit profile to add your name.</Text>
         )}
 
-        {/* <View style={[styles.list, styles.logoutList]}>
+        <View style={[styles.list, styles.logoutList]}>
           <Pressable
             style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
             onPress={() => setLogoutVisible(true)}
@@ -91,16 +135,29 @@ export const AccountScreen: React.FC = () => {
             <MaterialIcons name="logout" size={22} color={colors.danger} />
             <Text style={styles.logoutText}>Log out</Text>
           </Pressable>
-        </View> */}
+        </View>
       </ScrollView>
-      {/* <ConfirmModal
+      <ConfirmModal
         visible={logoutVisible}
         title="Log out?"
-        message="Are you sure you want to log out of Suno?"
+        message={logoutMessage}
         confirmLabel="Log out"
         onCancel={() => setLogoutVisible(false)}
         onConfirm={handleLogout}
-      /> */}
+      />
+      {/* An empty name (an older login) shows the email instead. */}
+      <ProfileCardModal
+        visible={shareVisible}
+        name={name || user?.email || 'Your account'}
+        email={user?.email ?? ''}
+        onClose={() => setShareVisible(false)}
+      />
+      <ProfileQrModal
+        visible={qrVisible}
+        name={name || user?.email || 'Your account'}
+        email={user?.email ?? ''}
+        onClose={() => setQrVisible(false)}
+      />
     </SafeAreaView>
   );
 };
@@ -109,21 +166,53 @@ export default AccountScreen;
 
 const makeStyles = (colors: ThemeColors) => ({
   container: { flex: 1, backgroundColor: colors.background },
-  // Extra bottom space so the last row clears the mini player.
-  content: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 140 },
-  userRow: { flexDirection: 'row' as const, alignItems: 'center' as const, paddingVertical: 8 },
+  // The bottom space comes from useContentBottomSpace (follows the mini player).
+  content: { paddingHorizontal: 20, paddingTop: 16 },
+  profileCard: {
+    alignItems: 'center' as const,
+    paddingTop: 24,
+    paddingBottom: 20,
+    paddingHorizontal: 16,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    backgroundColor: colors.cardBg,
+  },
   avatar: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 84,
+    height: 84,
+    borderRadius: 42,
     backgroundColor: colors.purpleLightBg,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
-  avatarText: { fontSize: 24, fontWeight: 'bold' as const, color: colors.primary },
-  userText: { flex: 1, marginLeft: 14 },
-  userName: { ...theme.typography.cardTitle, color: colors.textDark },
-  userEmail: { ...theme.typography.body, color: colors.textMuted, marginTop: 2 },
+  avatarText: { fontSize: 36, fontWeight: 'bold' as const, color: colors.primary },
+  dotSpot: { position: 'absolute' as const, right: 6, bottom: 6, width: 18, height: 18 },
+  userName: {
+    ...theme.typography.cardTitle,
+    color: colors.textDark,
+    marginTop: 14,
+    textAlign: 'center' as const,
+  },
+  userEmail: {
+    ...theme.typography.body,
+    color: colors.textMuted,
+    marginTop: 4,
+    textAlign: 'center' as const,
+  },
+  // A small outlined pill in the accent colour, inside the card.
+  editButton: {
+    minHeight: 40,
+    marginTop: 16,
+    paddingHorizontal: 18,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  editText: { ...theme.typography.section, color: colors.primary, marginLeft: 6 },
   sectionLabel: {
     ...theme.typography.caption,
     color: colors.textMuted,

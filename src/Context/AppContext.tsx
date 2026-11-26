@@ -1,9 +1,12 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useAuth } from './AuthContext';
 import { router, usePathname } from 'expo-router';
 import { Child, CreateStoryInput, RootScreen, Story, StoryLanguage, Voice } from '../Types';
 import { storyLanguage } from '../Data/albums';
 import { useStoryPlayer } from '../hooks/useStoryPlayer';
+import { resetProgress, setStoryProgress, store } from '../store';
 import { SleepModeSettings } from '../services/sleepMode';
 import {
   createStoryOnServer,
@@ -19,6 +22,7 @@ import {
   markStoryDeleted,
   updateStory,
 } from '../storage';
+import { addRecentPlay } from '../storage/recentPlays';
 
 type AppContextType = {
   currentScreen: RootScreen;
@@ -38,8 +42,7 @@ type AppContextType = {
   lastPlayedStoryId: string | null;
   isPlaying: boolean;
   isPreparingAudio: boolean;
-  currentTime: number;
-  duration: number;
+  // currentTime / duration: the playback clock is in Redux (src/store), read with useAppSelector.
   playbackSpeed: number;
   setPlaybackSpeed: (speed: number) => void;
   sleepMode: SleepModeSettings;
@@ -51,6 +54,9 @@ type AppContextType = {
   /** Album being played: Next, Previous and auto-next stay in its language. null = all stories. */
   activeAlbum: StoryLanguage | null;
   playFromAlbum: (language: StoryLanguage, story: Story) => void;
+  /** The home screen widget played this story with Suno closed: the app goes on with it here
+   * (playing or paused, in its album), on the screen that is open. */
+  continueFromWidget: (story: Story, album: StoryLanguage | null, playing: boolean) => void;
   togglePlayPause: () => void;
   /** Pauses the story from any state (also while a cloned voice prepares); Play resumes. */
   pausePlayback: () => void;
@@ -77,6 +83,8 @@ type AppContextType = {
   selectNarrator: (voiceId: string) => void;
   narratorPickerStoryId: string | null;
   openNarratorPicker: (storyId: string) => void;
+  /** Where Sleep timer's back goes: Now Playing when opened from its ⋮ menu, else Profile. */
+  sleepTimerReturn: RootScreen;
   createNewStory: (input: CreateStoryInput) => Promise<void>;
 };
 
@@ -90,6 +98,28 @@ const RECONNECT_POLL_MS = 5000;
 const RECONNECT_LOADING_MS = 2000;
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Each account's narrator on this phone ('' = System Voice), so switching accounts brings each
+// user's own choice back. The server can't keep "System Voice", only a default voice.
+const NARRATOR_BY_USER_KEY = '@suno_default_narrator_by_user';
+
+const readNarratorChoices = async (): Promise<Record<string, string>> => {
+  try {
+    const value = await AsyncStorage.getItem(NARRATOR_BY_USER_KEY);
+    const parsed: unknown = value ? JSON.parse(value) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+};
+
+const rememberNarratorChoice = async (userId: number, voiceId: string) => {
+  const choices = await readNarratorChoices();
+  choices[String(userId)] = voiceId;
+  await AsyncStorage.setItem(NARRATOR_BY_USER_KEY, JSON.stringify(choices)).catch(() => undefined);
+};
 
 /** Saved changes minus play / pause time: older builds stored it, and a restart starts from 0. */
 const withoutProgress = (changes?: Partial<Story>): Partial<Story> => {
@@ -107,6 +137,7 @@ const screenRoutes: Record<RootScreen, string> = {
   NowPlaying: '/Screen/NowPlay',
   AddVoice: '/Screen/AddVoicePage',
   Favorites: '/Screen/FavoritesPage',
+  Recent: '/Screen/RecentPage',
   Albums: '/Screen/AlbumsPage',
   SleepTimer: '/Screen/SleepTimerPage',
   Appearance: '/Screen/AppearancePage',
@@ -114,6 +145,11 @@ const screenRoutes: Record<RootScreen, string> = {
   Login: '/Screen/LoginPage',
   Signup: '/Screen/SignupPage',
   Account: '/Screen/AccountPage',
+  AccountEdit: '/Screen/AccountEditPage',
+  Security: '/Screen/SecurityPage',
+  ChangePassword: '/Screen/ChangePasswordPage',
+  About: '/Screen/AboutPage',
+  Help: '/Screen/HelpPage',
 };
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -121,6 +157,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Only the server's real voices: no demo voices, also not while loading or offline.
   const [voices, setVoices] = useState<Voice[]>([]);
   const [voicesStatus, setVoicesStatus] = useState<VoicesStatus>('loading');
+  // Voices belong to the logged-in account (X-Device-Id is `user-<id>`): another account's list
+  // must never show, also not a reply that was on its way during the switch.
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+  // Bumped on every account change; a voice list asked for under an older value is dropped.
+  const voicesOwnerRef = useRef(0);
+  // Set on an account change: once that account's list is in, its narrator is chosen.
+  const adoptNarratorForRef = useRef<number | null>(null);
+  // The owner value of the last voice list that arrived.
+  const [loadedOwner, setLoadedOwner] = useState(0);
   // No demo stories and no stories saved on this device: the server's stories only.
   const [stories, setStories] = useState<Story[]>([]);
   // 'loading' until the first server reply, so Home doesn't say "No stories yet" while it waits.
@@ -156,9 +204,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     targetRouteRef.current = pathname;
   }, [pathname]);
 
+  const [sleepTimerReturn, setSleepTimerReturn] = useState<RootScreen>('Profile');
+
   const navigateToScreen = (screen: RootScreen) => {
     if (screen !== 'Voices' && screen !== 'AddVoice') {
       setNarratorPickerStoryId(null);
+    }
+    // Sleep timer goes back where it was opened from: Now Playing's ⋮ menu, or Profile.
+    if (screen === 'SleepTimer' && currentScreen !== 'SleepTimer') {
+      setSleepTimerReturn(currentScreen === 'NowPlaying' ? 'NowPlaying' : 'Profile');
     }
     setCurrentScreenState(screen);
     const route = screenRoutes[screen];
@@ -189,8 +243,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveStory,
     isPlaying,
     isPreparingAudio,
-    currentTime,
-    duration,
     playStory,
     togglePlayPause,
     pausePlayback,
@@ -222,6 +274,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
       // Progress is in memory only: a restart starts every story from 0.
       const updates = { ...saved, progress: 0 };
+      // Another story's new audio starts over: its live progress too (store). The player's own
+      // story (playing or paused) keeps its real position.
+      if (store.getState().playback.storyId !== storyId) {
+        store.dispatch(setStoryProgress({ id: storyId, progress: 0, progressDuration: duration }));
+      }
       markTouched(storyId, Object.keys(updates) as (keyof Story)[]);
       void updateStory(storyId, saved);
       setStories((currentStories) =>
@@ -253,32 +310,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   storiesStatusRef.current = storiesStatus;
 
   const refreshVoices = async () => {
-    if (refreshingVoicesRef.current) return;
+    // Signed out: no account, so no voices to show.
+    if (refreshingVoicesRef.current || userIdRef.current === null) return;
     refreshingVoicesRef.current = true;
     const wasOffline = voicesStatusRef.current === 'offline';
+    const owner = voicesOwnerRef.current;
     try {
       const serverVoices = await fetchVoices();
+      if (owner !== voicesOwnerRef.current) return;
       if (wasOffline) {
         setVoicesStatus('loading');
         await wait(RECONNECT_LOADING_MS);
+        if (owner !== voicesOwnerRef.current) return;
       }
       setVoices(serverVoices);
       setVoicesStatus('ready');
+      setLoadedOwner(owner);
     } catch {
-      setVoicesStatus('offline');
+      if (owner === voicesOwnerRef.current) setVoicesStatus('offline');
     } finally {
-      refreshingVoicesRef.current = false;
+      if (owner === voicesOwnerRef.current) refreshingVoicesRef.current = false;
     }
   };
+
+  // Another account logged in (or logged out): its own voices, never the last account's. The
+  // session restored at launch is not a change: the narrator saved on this phone is already its.
+  const voicesUserRef = useRef(userId);
+  useEffect(() => {
+    if (voicesUserRef.current === userId) return;
+    voicesUserRef.current = userId;
+    // The last account's story stops and its player card goes (switch, added account, log out):
+    // it never goes on playing in the next account.
+    closeStory();
+    voicesOwnerRef.current += 1;
+    refreshingVoicesRef.current = false;
+    setVoices([]);
+    setVoicesStatus('loading');
+    // Stories too: favorites, deleted ones and cloned audio are each account's own (storyStorage
+    // keeps them per account). A list still loading for the last account is stale and fetched again,
+    // and its in-memory edits are not carried over. The last account's request (it may hang: no
+    // timeout) no longer holds the busy flag, so this account's list is asked for at once.
+    storiesOwnerRef.current += 1;
+    refreshingStoriesRef.current = false;
+    storiesVersionRef.current += 1;
+    touchedFieldsRef.current.clear();
+    store.dispatch(resetProgress());
+    setStories([]);
+    setStoriesStatus('loading');
+    setLastPlayedStoryId(null);
+    adoptNarratorForRef.current = userId;
+    if (userId !== null) {
+      void refreshVoices();
+      // Not loaded while signed out (refreshStories skips it): now that someone is logged in.
+      void refreshStories();
+    }
+  }, [userId]);
 
   // Created stories live on the server; favorite, progress and delete stay on this device, by id.
   // Offline keeps what is shown and tries again on app foreground and every few seconds.
   const refreshingStoriesRef = useRef(false);
   // Bumped when the user deletes or creates a story; a refresh that started before then is stale.
   const storiesVersionRef = useRef(0);
+  // Bumped only on an account change (like voicesOwnerRef): a refresh from before it no longer
+  // owns refreshingStoriesRef, and does nothing when it ends.
+  const storiesOwnerRef = useRef(0);
   const refreshStories = async () => {
-    if (refreshingStoriesRef.current) return;
+    // Signed out: nothing is shown, so the list is not asked for (it loads right after login).
+    if (refreshingStoriesRef.current || userIdRef.current === null) return;
     refreshingStoriesRef.current = true;
+    const owner = storiesOwnerRef.current;
     const wasOffline = storiesStatusRef.current === 'offline';
     const startVersion = storiesVersionRef.current;
     let stale = false;
@@ -312,10 +412,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       setStoriesStatus('ready');
     } catch {
-      setStoriesStatus('offline');
+      // Asked for the last account (or before a delete / create): its failure says nothing
+      // about the list shown now, so that list is fetched instead.
+      if (storiesVersionRef.current !== startVersion) stale = true;
+      else setStoriesStatus('offline');
     } finally {
-      refreshingStoriesRef.current = false;
-      if (stale) void refreshStories();
+      // From before an account change: the new account's refresh owns the flag now, and already
+      // asked for its list (no extra load, no clearing its flag).
+      if (owner === storiesOwnerRef.current) {
+        refreshingStoriesRef.current = false;
+        // Stale after a delete / create: nobody else asked again, so this one does.
+        if (stale) void refreshStories();
+      }
     }
   };
 
@@ -354,45 +462,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (!voicesPreparing) return;
     const interval = setInterval(() => {
+      const owner = voicesOwnerRef.current;
       fetchVoices()
-        .then((remote) => setVoices(remote))
+        .then((remote) => {
+          if (owner === voicesOwnerRef.current) setVoices(remote);
+        })
         .catch(() => undefined);
     }, VOICE_POLL_MS);
     return () => clearInterval(interval);
   }, [voicesPreparing]);
 
   useEffect(() => {
-    if (activeStory) setLastPlayedStoryId(activeStory.id);
+    if (!activeStory) return;
+    setLastPlayedStoryId(activeStory.id);
+    // Every story that starts (Home, Search, Albums, Next / Previous…) goes to Recently played.
+    void addRecentPlay(activeStory.id);
   }, [activeStory?.id]);
 
   // Progress stays in memory only (resume within this session); a refresh / restart starts at 0.
-  useEffect(() => {
-    if (!activeStory || isPreparingAudio) return;
-    const storyId = activeStory.id;
-    const time = currentTime;
-    // The playing voice's length: progress is on its timeline (each voice reads at its own pace).
-    const length = duration;
-    // Same list when nothing changed, so React skips the re-render.
-    setStories((prev) => {
-      const index = prev.findIndex((item) => item.id === storyId);
-      if (index < 0) return prev;
-      const story = prev[index];
-      if (story.progress === time && story.progressDuration === length) return prev;
-      markTouched(storyId, ['progress', 'progressDuration']);
-      const next = [...prev];
-      next[index] = { ...story, progress: time, progressDuration: length };
-      return next;
-    });
-  }, [currentTime, duration, activeStory?.id, isPreparingAudio]);
+  // It is kept per story in the Redux playback clock (store/slices/playbackSlice), not in `stories`, so
+  // the story lists don't rebuild on every tick.
 
   const defaultNarrator = voices.find((voice) => voice.id === defaultNarratorId);
 
   const syncDefaultVoice = (voiceId: string) => {
     if (voiceId) void setDefaultVoiceOnServer(voiceId).catch(() => undefined);
+    if (userId !== null) void rememberNarratorChoice(userId, voiceId);
     setVoices((prev) =>
       prev.map((voice) => ({ ...voice, isDefault: voice.id === voiceId }))
     );
   };
+
+  // After an account change, once its voices are in: that account's narrator. Its last choice on
+  // this phone (System Voice included), else its default voice on the server, else System Voice.
+  // A narrator that is not one of this account's voices (left over, or deleted) is never kept.
+  useEffect(() => {
+    if (voicesStatus !== 'ready' || loadedOwner !== voicesOwnerRef.current) return;
+    const adoptFor = adoptNarratorForRef.current;
+    if (adoptFor !== null && adoptFor === userId) {
+      adoptNarratorForRef.current = null;
+      const owner = loadedOwner;
+      void readNarratorChoices().then((choices) => {
+        if (owner !== voicesOwnerRef.current) return;
+        const saved = choices[String(adoptFor)];
+        const choice =
+          saved !== undefined && (saved === '' || voices.some((voice) => voice.id === saved))
+            ? saved
+            : (voices.find((voice) => voice.isDefault)?.id ?? '');
+        setDefaultNarrator(choice, 'none');
+      });
+      return;
+    }
+    if (defaultNarratorId && !voices.some((voice) => voice.id === defaultNarratorId)) {
+      setDefaultNarrator(voices.find((voice) => voice.isDefault)?.id ?? '', 'none');
+    }
+  }, [voices, voicesStatus, loadedOwner, defaultNarratorId, userId]);
 
   const setDefaultVoice = (voiceId: string) => {
     setDefaultNarrator(voiceId);
@@ -406,14 +530,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addVoice = async (name: string, languages: string[], audioUri?: string) => {
     if (!audioUri) throw new Error('Unable to save recording');
+    // The account that recorded it: the server saves the voice for it (the header is taken when
+    // the upload starts). Switched to another account meanwhile: not added to that one's list.
+    const owner = voicesOwnerRef.current;
     const created = await uploadVoice(name.trim(), languages, audioUri);
+    if (owner !== voicesOwnerRef.current) return;
     setVoices((prev) => [...prev.filter((voice) => voice.id !== created.id), created]);
   };
 
   const deleteVoice = async (voiceId: string) => {
     await deleteVoiceOnServer(voiceId);
     setVoices((prev) => prev.filter((item) => item.id !== voiceId));
-    if (voiceId === defaultNarratorId) setDefaultNarrator('');
+    if (voiceId === defaultNarratorId) {
+      setDefaultNarrator('');
+      if (userId !== null) void rememberNarratorChoice(userId, '');
+    }
   };
 
   const toggleFavorite = (storyId: string) =>{
@@ -483,6 +614,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     playStory(story, true);
   };
 
+  const continueFromWidget = (story: Story, album: StoryLanguage | null, playing: boolean) => {
+    setActiveAlbum(album);
+    // Not opening Now Playing: the user opened Suno themselves, on whatever screen.
+    playStory(story, playing, false);
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -499,8 +636,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lastPlayedStoryId,
         isPlaying,
         isPreparingAudio,
-        currentTime,
-        duration,
         playbackSpeed,
         setPlaybackSpeed,
         sleepMode,
@@ -510,6 +645,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         playStory: playInAllStories,
         activeAlbum,
         playFromAlbum,
+        continueFromWidget,
         togglePlayPause,
         pausePlayback,
         closePlayer: closeStory,
@@ -527,6 +663,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteStory,
         selectNarrator,
         narratorPickerStoryId,
+        sleepTimerReturn,
         openNarratorPicker,
         createNewStory,
       }}

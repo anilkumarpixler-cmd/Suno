@@ -1,3 +1,4 @@
+import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import React, { useEffect, useState } from 'react';
 import {
   BackHandler,
@@ -30,6 +31,8 @@ const GRID_GAP = spacing.md;
 const MAX_COVER_HEIGHT = 220;
 
 export const AlbumsScreen: React.FC = () => {
+  // Ends above the floating mini player while it shows, else a small gap.
+  const bottomSpace = useContentBottomSpace();
   const { stories, playingNarrator, playFromAlbum, activeAlbum, setCurrentScreen } = useApp();
   const styles = useThemedStyles(makeStyles);
   const { colors, gradients } = useAppTheme();
@@ -82,7 +85,7 @@ export const AlbumsScreen: React.FC = () => {
         <FlatList
           data={albumStories}
           keyExtractor={(story) => story.id}
-          contentContainerStyle={styles.list}
+          contentContainerStyle={[styles.list, { paddingBottom: bottomSpace }]}
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={
             <View style={styles.empty}>
@@ -152,7 +155,7 @@ export const AlbumsScreen: React.FC = () => {
         keyExtractor={(album) => album.language}
         numColumns={GRID_COLUMNS}
         columnWrapperStyle={styles.gridRow}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: bottomSpace }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -259,8 +262,8 @@ const makeStyles = (colors: ThemeColors) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
-  // Extra bottom space so the last card clears the mini player.
-  list: { padding: spacing.md, paddingBottom: 140, flexGrow: 1 },
+  // The bottom space comes from useContentBottomSpace (follows the mini player).
+  list: { padding: spacing.md, flexGrow: 1 },
   cardEmpty: { opacity: 0.5 },
   // Two covers per row, GRID_GAP apart (the cover's size comes from the screen width).
   gridRow: { gap: GRID_GAP },

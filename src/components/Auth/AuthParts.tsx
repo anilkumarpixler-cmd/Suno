@@ -268,6 +268,28 @@ export const AuthButton: React.FC<{
   );
 };
 
+/** A small right-aligned text link inside the card, e.g. "Forgot password?". */
+export const AuthTextLink: React.FC<{ label: string; onPress: () => void; disabled?: boolean }> = ({
+  label,
+  onPress,
+  disabled = false,
+}) => {
+  const { styles } = useAuthPalette();
+  return (
+    <View style={styles.forgotRow}>
+      <Pressable
+        onPress={onPress}
+        disabled={disabled}
+        hitSlop={10}
+        accessibilityRole="link"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled }}>
+        <Text style={styles.forgotText}>{label}</Text>
+      </Pressable>
+    </View>
+  );
+};
+
 /** "New here? Create an account" / "Already have an account? Log in". */
 export const AuthSwitch: React.FC<{ question: string; action: string; onPress: () => void }> = ({
   question,
@@ -351,6 +373,8 @@ const makeStyles = (colors: ThemeColors) => ({
   },
   eyeButton: { paddingHorizontal: 14, alignSelf: 'stretch' as const, justifyContent: 'center' as const },
   errorText: { ...theme.typography.caption, color: colors.danger, marginTop: 6 },
+  forgotRow: { alignItems: 'flex-end' as const, marginTop: -6, marginBottom: 4 },
+  forgotText: { ...theme.typography.caption, fontWeight: '600' as const, color: colors.primary },
   button: {
     minHeight: 54,
     marginTop: spacing.sm,

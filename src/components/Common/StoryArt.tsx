@@ -19,10 +19,12 @@ type StoryArtProps = {
   /** The story's emoji: shown when its category has no animated icon, and read by screen readers. */
   emoji: string;
   size: number;
+  /** False: stays on its first frame for now (e.g. until a page's fade-in is done). Default true. */
+  autoplay?: boolean;
 };
 
 /** A story's animated category icon. With reduced motion on, it stays on its first frame. */
-export const StoryArt: React.FC<StoryArtProps> = ({ category, emoji, size }) => {
+export const StoryArt: React.FC<StoryArtProps> = ({ category, emoji, size, autoplay = true }) => {
   const reduceMotion = useReducedMotion();
   const source = ANIMATED_ART[category];
 
@@ -34,7 +36,7 @@ export const StoryArt: React.FC<StoryArtProps> = ({ category, emoji, size }) => 
       source={source}
       style={{ width: size, height: size }}
       contentFit="contain"
-      autoplay={!reduceMotion}
+      autoplay={autoplay && !reduceMotion}
       accessibilityLabel={emoji}
     />
   );

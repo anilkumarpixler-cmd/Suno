@@ -129,6 +129,18 @@ class SunoMediaSessionService : Service() {
       SunoMediaSessionController.dismissByUser()
       return START_NOT_STICKY
     }
+    if (intent?.action == ACTION_HOLD) {
+      // Widget tap with no story card: the placeholder card holds the foreground until JS sends
+      // the story's state (render() then shows it), or goes after HOLD_TIMEOUT_MS without one.
+      if (SunoMediaSessionController.state != null) {
+        render()
+      } else {
+        if (!isForeground) promoteToForeground(buildHoldNotification())
+        mainHandler.removeCallbacks(holdTimeout)
+        mainHandler.postDelayed(holdTimeout, HOLD_TIMEOUT_MS)
+      }
+      return START_NOT_STICKY
+    }
     when (intent?.action) {
       ACTION_PLAY -> command(COMMAND_PLAY)
       ACTION_PAUSE -> command(COMMAND_PAUSE)
@@ -152,6 +164,7 @@ class SunoMediaSessionService : Service() {
   }
 
   override fun onDestroy() {
+    mainHandler.removeCallbacks(holdTimeout)
     releaseAudioHooks()
     // A paused card is no longer tied to the foreground service: remove it with the service, so
     // no card is left whose buttons have no session behind them.
@@ -210,7 +223,12 @@ class SunoMediaSessionService : Service() {
     }
   }
 
+  private val holdTimeout = Runnable {
+    if (SunoMediaSessionController.state == null) shutdown()
+  }
+
   fun shutdown() {
+    mainHandler.removeCallbacks(holdTimeout)
     SunoMediaSessionController.detach(this)
     releaseAudioHooks()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -315,6 +333,18 @@ class SunoMediaSessionService : Service() {
       .setContentTitle(ALBUM_FALLBACK)
       .setCategory(Notification.CATEGORY_TRANSPORT)
       .setShowWhen(false)
+      .build()
+
+  private fun buildHoldNotification(): Notification =
+    newNotificationBuilder()
+      .setSmallIcon(R.drawable.suno_media_play)
+      .setContentTitle(ALBUM_FALLBACK)
+      .setContentText("Starting story…")
+      .apply { artwork?.let { setLargeIcon(it) } }
+      .setContentIntent(buildContentIntent())
+      .setCategory(Notification.CATEGORY_TRANSPORT)
+      .setShowWhen(false)
+      .setOnlyAlertOnce(true)
       .build()
 
   private fun newNotificationBuilder(): Notification.Builder =
@@ -468,6 +498,8 @@ class SunoMediaSessionService : Service() {
     private const val ACTION_PREVIOUS = "expo.modules.sunomediasession.PREVIOUS"
     internal const val ACTION_DISMISS = "expo.modules.sunomediasession.DISMISS"
     private const val ACTION_CLOSE = "expo.modules.sunomediasession.CLOSE"
+    internal const val ACTION_HOLD = "expo.modules.sunomediasession.HOLD"
+    private const val HOLD_TIMEOUT_MS = 30_000L
 
     private const val CUSTOM_FORWARD = "forward10"
     private const val CUSTOM_REWIND = "rewind10"

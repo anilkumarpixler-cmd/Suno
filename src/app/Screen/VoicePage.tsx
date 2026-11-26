@@ -1,3 +1,4 @@
+import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, TextInput, View, Text } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -74,8 +75,8 @@ const VoiceCard: React.FC<VoiceCardProps> = ({
         ) : null}
       </View>
       {isSelected && (
-        <View style={styles.defaultStatus} accessibilityLabel={`${voice.name} selected`}>
-          <MaterialIcons name="check" size={18} color={colors.onPrimary} />
+        <View style={styles.defaultStatus} accessible accessibilityLabel={`${voice.name} selected`}>
+          <MaterialIcons name="check-circle" size={28} color={colors.success} />
         </View>
       )}
     </View>
@@ -112,6 +113,8 @@ const VoiceCard: React.FC<VoiceCardProps> = ({
 };
 
 export const FamilyVoicesScreen: React.FC = () => {
+  // Ends above the floating mini player while it shows, else a small gap.
+  const bottomSpace = useContentBottomSpace();
   const {
     voices,
     voicesStatus,
@@ -240,7 +243,7 @@ export const FamilyVoicesScreen: React.FC = () => {
   const noMatches = Boolean(normalizedQuery) && shownVoices.length === 0 && !showSystemVoice;
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
         <Pressable
           style={styles.backButton}
@@ -260,7 +263,7 @@ export const FamilyVoicesScreen: React.FC = () => {
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag">
@@ -351,8 +354,8 @@ export const FamilyVoicesScreen: React.FC = () => {
                 <Text style={styles.metaText}>Device speech · no cloning</Text>
               </View>
               {!selectedVoiceId && (
-                <View style={styles.defaultStatus} accessibilityLabel="System Voice selected">
-                  <MaterialIcons name="check" size={18} color={colors.onPrimary} />
+                <View style={styles.defaultStatus} accessible accessibilityLabel="System Voice selected">
+                  <MaterialIcons name="check-circle" size={28} color={colors.success} />
                 </View>
               )}
             </View>
@@ -446,7 +449,7 @@ const makeStyles = (colors: ThemeColors) => ({
     zIndex: 1,
   },
   // Extra bottom space so the last button clears the mini player.
-  content: { paddingHorizontal: 19, paddingTop: 28, paddingBottom: 140 },
+  content: { paddingHorizontal: 19, paddingTop: 28 },
   heroCard: {
     height: 170,
     borderRadius: 28,
@@ -512,11 +515,8 @@ const makeStyles = (colors: ThemeColors) => ({
   voiceDetails: { flex: 1 },
   voiceName: { ...theme.typography.cardTitle, color: colors.textDark },
   metaText: { ...theme.typography.body, color: colors.textMuted, marginTop: 4 },
+  // The green tick is the Expo icon itself (check-circle), no drawn circle behind it.
   defaultStatus: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: colors.success,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },

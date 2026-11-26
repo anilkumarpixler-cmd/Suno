@@ -1,11 +1,13 @@
-           import React, { useEffect, useMemo, useState } from 'react';
+           import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Header } from '@/components/Common/header';
 import { StoryCard } from '@/components/Common/Home/StoryCart';
 import { useApp } from '@/Context/AppContext';
-import { storyLanguage } from '@/Data/albums';
+import { useAuth } from '@/Context/AuthContext';
+import { albumLabel, storyLanguage } from '@/Data/albums';
 import { borderRadius, spacing, theme, ThemeColors } from '@/Theme/Index';
 import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
 import { Story } from '@/Types';
@@ -14,51 +16,72 @@ import {
   clearSearchHistory,
   getSearchHistory,
   normalize,
+  removeSearchHistory,
   searchHistoryClearCount,
+  wordStartIndex,
 } from '@/storage/searchHistory';
 
-/** A story's searchable text, normalized once per story list (not on every key press). */
-type SearchEntry = { story: Story; title: string; child: string; tags: string; script: string };
+/** A story's searchable text, normalized once per story list (not on every key press): the title,
+ * the child's name and the language (its name and its Albums label, "hindi" / "हिंदी"). The story
+ * text itself is never searched. */
+type SearchEntry = { story: Story; title: string; child: string; languages: string[] };
 
-/** A search result: lower ranks are listed first. `word` is found in the story text and shown in
- * bold in the card's preview (none when the story matched by title, name or category). */
-type SearchMatch = { story: Story; rank: number; word?: string };
+/** A search result: lower ranks are listed first. */
+type SearchMatch = { story: Story; rank: number };
 
-/** Partial match ("aar" finds "Aarav"). The typed text as a whole: 0 title, 1 child's name,
- * 2 category / language, 3 story text. Several words: 4 when every word is somewhere in the story,
- * in any order ("moon aarav" finds "Aarav and the Moon"). null = no match. */
+// Small words in many titles ("The Moon and the Star"): in a search of several words they
+// don't have to match.
+const FILLER_WORDS = new Set([
+  'a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'for', 'with', 'is', 'was', 'it',
+  'my', 'his', 'her', 'ka', 'ki', 'ke', 'aur', 'hai', 'me', 'mein', 'se', 'ko', 'ek',
+]);
+
+const startsWord = (text: string, word: string) => wordStartIndex(text, word) !== -1;
+
+/** The story's language: its whole name, or its start from 3 letters ("hin" finds Hindi and
+ * Hinglish, "eng" English). Shorter text ("hi", "en") would find nearly every story. */
+const isLanguage = (entry: SearchEntry, text: string) =>
+  entry.languages.some((name) => name === text || (text.length >= 3 && name.startsWith(text)));
+
+/** Title, child's name and language. Title and name match from the start of a word ("aar" finds
+ * "Aarav", "ravi" doesn't find "Gravity"). The typed text as a whole: 0 title, 1 child's name,
+ * 2 language. Several words: 3 when every word that matters is in the title, name or language,
+ * in any order ("hindi moon" finds Hindi stories with "Moon" in the title). null = no match. */
 const matchStory = (entry: SearchEntry, query: string, words: string[]): SearchMatch | null => {
   const { story } = entry;
-  if (entry.title.includes(query)) return { story, rank: 0 };
-  if (entry.child.includes(query)) return { story, rank: 1 };
-  if (entry.tags.includes(query)) return { story, rank: 2 };
-  if (entry.script.includes(query)) return { story, rank: 3, word: query };
+  if (startsWord(entry.title, query)) return { story, rank: 0 };
+  if (startsWord(entry.child, query)) return { story, rank: 1 };
+  if (isLanguage(entry, query)) return { story, rank: 2 };
   if (words.length < 2) return null;
   const inStory = (word: string) =>
-    entry.title.includes(word) ||
-    entry.child.includes(word) ||
-    entry.tags.includes(word) ||
-    entry.script.includes(word);
-  if (!words.every(inStory)) return null;
-  return { story, rank: 4, word: words.find((word) => entry.script.includes(word)) };
+    startsWord(entry.title, word) || startsWord(entry.child, word) || isLanguage(entry, word);
+  return words.every(inStory) ? { story, rank: 3 } : null;
 };
 
 export const SearchScreen: React.FC = () => {
+  // Ends above the floating mini player while it shows, else a small gap.
+  const bottomSpace = useContentBottomSpace();
   const { stories, playingNarrator, playStory, setCurrentScreen } = useApp();
   const { colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
   const [query, setQuery] = useState('');
+  const inputRef = useRef<TextInput>(null);
   const [history, setHistory] = useState<string[]>([]);
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
 
+  // Each account's own recent searches: loaded again on an account change, and the last
+  // account's list is never shown meanwhile.
   useEffect(() => {
     let mounted = true;
+    setHistory([]);
     void getSearchHistory().then((saved) => {
       if (mounted) setHistory(saved);
     });
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [userId]);
 
   const entries = useMemo<SearchEntry[]>(
     () =>
@@ -66,16 +89,18 @@ export const SearchScreen: React.FC = () => {
         story,
         title: normalize(story.title),
         child: story.childName ? normalize(story.childName) : '',
-        tags: normalize(`${story.category} ${storyLanguage(story)}`),
-        script: normalize(story.script || ''),
+        languages: [normalize(storyLanguage(story)), normalize(albumLabel(storyLanguage(story)))],
       })),
     [stories],
   );
 
   const normalizedQuery = normalize(query);
-  const queryWords = normalizedQuery.split(' ').filter(Boolean);
+  const allWords = normalizedQuery.split(' ').filter(Boolean);
+  // Filler words don't count, unless only filler was typed ("the end" still needs "end").
+  const meaningful = allWords.filter((word) => !FILLER_WORDS.has(word));
+  const queryWords = meaningful.length > 0 ? meaningful : allWords;
   // Best matches first; sort is stable, so equal ranks keep the server's newest-first order.
-  const results: { story: Story; word?: string }[] = normalizedQuery
+  const results: { story: Story }[] = normalizedQuery
     ? entries
         .map((entry) => matchStory(entry, normalizedQuery, queryWords))
         .filter((match): match is SearchMatch => match !== null)
@@ -98,17 +123,30 @@ export const SearchScreen: React.FC = () => {
     void clearSearchHistory();
   };
 
+  // ↖ on a recent search: the word goes into the search bar with the keyboard open, to change it.
+  const handleEditHistory = (item: string) => {
+    setQuery(item);
+    inputRef.current?.focus();
+  };
+
+  // ✕ on one recent search: it goes from the screen at once, then from the saved list.
+  const handleRemoveHistory = (item: string) => {
+    setHistory((current) => current.filter((entry) => entry !== item));
+    void removeSearchHistory(item);
+  };
+
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Header title="Search" showBack onBack={() => setCurrentScreen('Home')} />
 
       <View style={styles.searchBox}>
         <MaterialIcons name="search" size={22} color={colors.textMuted} style={styles.searchIcon} />
         <TextInput
+          ref={inputRef}
           style={styles.searchInput}
           value={query}
           onChangeText={setQuery}
-          placeholder="Search titles, names or words in a story"
+          placeholder="Search titles, names or a language"
           placeholderTextColor={colors.placeholder}
           selectionColor={colors.primary}
           autoFocus
@@ -131,7 +169,7 @@ export const SearchScreen: React.FC = () => {
       <FlatList
         data={results}
         keyExtractor={(result) => result.story.id}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: bottomSpace }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -165,6 +203,24 @@ export const SearchScreen: React.FC = () => {
                     <Text style={styles.historyText} numberOfLines={1}>
                       {item}
                     </Text>
+                    {/* ↖ puts this search into the search bar to edit it. */}
+                    <Pressable
+                      style={styles.historyRemove}
+                      onPress={() => handleEditHistory(item)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Put ${item} in the search bar`}>
+                      <MaterialIcons name="north-west" size={18} color={colors.textMuted} />
+                    </Pressable>
+                    {/* Removes only this search; the rest of the row still fills the box. */}
+                    <Pressable
+                      style={styles.historyRemove}
+                      onPress={() => handleRemoveHistory(item)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${item} from recent searches`}>
+                      <MaterialIcons name="close" size={18} color={colors.textMuted} />
+                    </Pressable>
                   </Pressable>
                 ))}
               </View>
@@ -173,7 +229,7 @@ export const SearchScreen: React.FC = () => {
               <Text style={styles.sectionTitle}>
                 {normalizedQuery
                   ? `${results.length} ${results.length === 1 ? 'story' : 'stories'} found`
-                  : 'All stories'}
+                  : 'Popular stories'}
               </Text>
             )}
           </>
@@ -190,11 +246,10 @@ export const SearchScreen: React.FC = () => {
             </Text>
           </View>
         }
-        renderItem={({ item: { story, word } }) => (
+        renderItem={({ item: { story } }) => (
           <StoryCard
             story={story}
             narrator={playingNarrator}
-            highlight={word}
             onPress={() => {
               rememberQuery();
               playStory(story, true);
@@ -252,8 +307,15 @@ const makeStyles = (colors: ThemeColors) => ({
   },
   historyIcon: { marginRight: 10 },
   historyText: { flex: 1, ...theme.typography.body, color: colors.textMuted },
-  // Extra bottom space so the last story clears the mini player.
-  list: { padding: spacing.md, paddingBottom: 140, flexGrow: 1 },
+  historyRemove: {
+    width: 32,
+    height: 32,
+    marginLeft: 8,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  // The bottom space comes from useContentBottomSpace (follows the mini player).
+  list: { padding: spacing.md, flexGrow: 1 },
   empty: {
     flex: 1,
     alignItems: 'center' as const,

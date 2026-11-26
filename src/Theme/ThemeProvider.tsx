@@ -39,6 +39,16 @@ const parseMode = (value: string | null): AppearanceMode =>
 const parseAccent = (value: string | null): ThemeAccent =>
   THEME_ACCENTS.includes(value as ThemeAccent) ? (value as ThemeAccent) : 'purple';
 
+/** The saved Appearance and theme color, outside React (the home screen widget's player). */
+export const readSavedTheme = async (): Promise<{ appearance: AppearanceMode; accent: ThemeAccent }> => {
+  try {
+    const [[, savedMode], [, savedAccent]] = await AsyncStorage.multiGet([STORAGE_KEY, ACCENT_STORAGE_KEY]);
+    return { appearance: parseMode(savedMode), accent: parseAccent(savedAccent) };
+  } catch {
+    return { appearance: 'system', accent: 'purple' };
+  }
+};
+
 let cachedMode: AppearanceMode | null = null;
 let cachedAccent: ThemeAccent = 'purple';
 

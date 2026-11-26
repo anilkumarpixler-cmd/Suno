@@ -1,17 +1,40 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { AuthUser, loginRequest, meRequest, signupRequest } from '../services/authApi';
-import { clearAuthSession, readAuthSession, saveAuthSession } from '../storage/authSession';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AuthReply, AuthUser, loginRequest, signupRequest } from '../services/authApi';
+import {
+  onSessionExpired,
+  onTokensRefreshed,
+  revokeOnServer,
+  setSessions,
+} from '../services/authSession';
+import { setVoiceOwner } from '../services/deviceId';
+import { EMPTY_VAULT, readVault, Vault, writeVault } from '../storage/authVault';
+
+/** Accounts kept on one phone. */
+export const MAX_ACCOUNTS = 5;
 
 export type AuthStatus = 'loading' | 'signedOut' | 'signedIn';
 
 type AuthContextValue = {
   status: AuthStatus;
   user: AuthUser | null;
+  /** Every account saved on this phone, newest login first (the active one included). */
+  accounts: AuthUser[];
   login: (email: string, password: string) => Promise<void>;
-  /** Creates the account, then logs in with it. */
-  signup: (username: string, email: string, password: string) => Promise<void>;
-  /** The only way a session ends: the user taps Log out. */
-  logout: () => Promise<void>;
+  /** Creates the account; the server signs it in straight away. */
+  signup: (name: string, email: string, password: string) => Promise<void>;
+  /** Logs out of the active account only: the next saved one becomes active, if any (returned);
+   * with none left the app is signed out. */
+  logout: () => Promise<AuthUser | null>;
+  /** Makes a saved account the active one, without a password. */
+  switchAccount: (userId: number) => Promise<void>;
+  /** Edit account: a new name for the active account, saved on this phone (the server has no way
+   * to change it, so a new login there brings back the server's name). */
+  renameAccount: (name: string) => Promise<void>;
+  /** Login / Signup are open from Profile to add another account (the current one stays in). */
+  addingAccount: boolean;
+  /** False when the phone already keeps MAX_ACCOUNTS accounts. */
+  startAddAccount: () => boolean;
+  cancelAddAccount: () => void;
   /** Set right after a login / signup (not a restored session): the welcome splash shows it. */
   welcomeName: string | null;
   /** The welcome splash finished. */
@@ -23,49 +46,132 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [accounts, setAccounts] = useState<AuthUser[]>([]);
   const [welcomeName, setWelcomeName] = useState<string | null>(null);
+  const [addingAccount, setAddingAccount] = useState(false);
+  // The saved logins as last written: changes build on it, not on a render's copy.
+  const vaultRef = useRef<Vault>(EMPTY_VAULT);
 
-  // A saved login stays signed in: no server check and no expiry, so the app never logs out
-  // by itself (also offline).
+  /** Shows the active login. setSessions / setVoiceOwner first: every request after this (the
+   * account's voices and stories) is made as that account. */
+  const show = (vault: Vault) => {
+    vaultRef.current = vault;
+    const active = vault.sessions.find((session) => session.user.id === vault.activeId) ?? null;
+    setSessions(vault.sessions, active?.user.id ?? null);
+    setVoiceOwner(active?.user.id ?? null);
+    setAccounts(vault.sessions.map((session) => session.user));
+    setUser(active?.user ?? null);
+    setStatus(active ? 'signedIn' : 'signedOut');
+    return active?.user ?? null;
+  };
+
+  /** Saves the logins and shows the active one. */
+  const apply = async (vault: Vault, removedIds: number[] = []) => {
+    vaultRef.current = vault;
+    await writeVault(vault, removedIds).catch(() => undefined);
+    return show(vault);
+  };
+
+  // A saved login stays signed in at app start, also offline: no server check here. An expired
+  // access token is refreshed by the first request that needs it (authSession.ts).
   useEffect(() => {
     let mounted = true;
-    void readAuthSession().then((session) => {
+    void readVault().then((vault) => {
       if (!mounted) return;
-      setUser(session?.user ?? null);
-      setStatus(session ? 'signedIn' : 'signedOut');
+      // The last active account, else the newest one saved.
+      const active =
+        vault.sessions.find((session) => session.user.id === vault.activeId) ?? vault.sessions[0];
+      show({ ...vault, activeId: active?.user.id ?? null });
+    });
+
+    // A refresh saved new tokens: kept here too, so a later save never writes back the old,
+    // now cancelled refresh token.
+    const offRefreshed = onTokensRefreshed((userId, tokens) => {
+      const vault = vaultRef.current;
+      vaultRef.current = {
+        ...vault,
+        sessions: vault.sessions.map((session) =>
+          session.user.id === userId ? { ...session, ...tokens } : session,
+        ),
+      };
+    });
+    // The server ended this login (refresh token expired or cancelled): it is removed like a
+    // log out. The active one: the next saved account takes over, else the Login screen shows.
+    const offExpired = onSessionExpired((userId) => {
+      const vault = vaultRef.current;
+      if (!vault.sessions.some((session) => session.user.id === userId)) return;
+      const rest = vault.sessions.filter((session) => session.user.id !== userId);
+      const activeId = vault.activeId === userId ? rest[0]?.user.id ?? null : vault.activeId;
+      void apply({ activeId, sessions: rest }, [userId]);
     });
     return () => {
       mounted = false;
+      offRefreshed();
+      offExpired();
     };
   }, []);
 
   const value = useMemo<AuthContextValue>(() => {
-    const login = async (email: string, password: string) => {
-      const tokens = await loginRequest(email.trim().toLowerCase(), password);
-      const current = await meRequest(tokens.accessToken);
-      await saveAuthSession({ ...tokens, user: current });
-      setUser(current);
-      setWelcomeName(current.username);
-      setStatus('signedIn');
+    /** Keeps the login the server just made and makes it the active account. */
+    const signIn = async ({ tokens, user: current }: AuthReply) => {
+      const others = vaultRef.current.sessions.filter((session) => session.user.id !== current.id);
+      if (others.length >= MAX_ACCOUNTS) {
+        revokeOnServer(tokens.refreshToken);
+        throw new Error(`Up to ${MAX_ACCOUNTS} accounts. Log out of one first.`);
+      }
+      // Already saved: its tokens are replaced and it moves to the top.
+      await apply({ activeId: current.id, sessions: [{ ...tokens, user: current }, ...others] });
+      setWelcomeName(current.name);
+      setAddingAccount(false);
     };
     return {
       status,
       user,
+      accounts,
       welcomeName,
       clearWelcome: () => setWelcomeName(null),
-      login,
-      signup: async (username, email, password) => {
-        await signupRequest(username.trim(), email.trim().toLowerCase(), password);
-        await login(email, password);
+      login: async (email, password) => {
+        await signIn(await loginRequest(email.trim().toLowerCase(), password));
+      },
+      signup: async (name, email, password) => {
+        await signIn(await signupRequest(name.trim(), email.trim().toLowerCase(), password));
       },
       logout: async () => {
-        await clearAuthSession();
-        setUser(null);
+        const { activeId, sessions } = vaultRef.current;
+        const leaving = sessions.find((session) => session.user.id === activeId);
+        const rest = sessions.filter((session) => session.user.id !== activeId);
+        revokeOnServer(leaving?.refreshToken);
         setWelcomeName(null);
-        setStatus('signedOut');
+        setAddingAccount(false);
+        return apply(
+          { activeId: rest[0]?.user.id ?? null, sessions: rest },
+          activeId === null ? [] : [activeId],
+        );
       },
+      switchAccount: async (userId) => {
+        const vault = vaultRef.current;
+        if (userId === vault.activeId) return;
+        if (!vault.sessions.some((session) => session.user.id === userId)) return;
+        await apply({ ...vault, activeId: userId });
+      },
+      renameAccount: async (name) => {
+        const vault = vaultRef.current;
+        await apply({
+          ...vault,
+          sessions: vault.sessions.map((session) =>
+            session.user.id === vault.activeId ? { ...session, user: { ...session.user, name } } : session,
+          ),
+        });
+      },
+      addingAccount,
+      startAddAccount: () => {
+        if (vaultRef.current.sessions.length >= MAX_ACCOUNTS) return false;
+        setAddingAccount(true);
+        return true;
+      },
+      cancelAddAccount: () => setAddingAccount(false),
     };
-  }, [status, user, welcomeName]);
+  }, [status, user, accounts, welcomeName, addingAccount]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

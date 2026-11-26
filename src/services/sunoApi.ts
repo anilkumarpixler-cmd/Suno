@@ -1,6 +1,8 @@
-import { CreateStoryInput, Story, StoryLanguage, Voice } from '../Types';
+import { CreateStoryInput, Story, Voice } from '../Types';
+import { isStoryLanguage } from '../Data/albums';
 import { readRecordingBase64 } from '../storage/voiceAudio';
 import { API_BASE_URL } from './apiConfig';
+import { getActiveUserId, getFreshAccessToken, refreshTokens } from './authSession';
 import { withDeviceId } from './deviceId';
 import { categoryArtwork, estimateDuration, mapStoryTypeToCategory } from './storySpeech';
 
@@ -24,6 +26,13 @@ const SERVER_NOT_CONNECTED = 'Server not connected';
 /** The phone could not reach the PC server (not a GPU or story error). */
 export const isServerNotConnected = (message: string) => message === SERVER_NOT_CONNECTED;
 
+/** The server is reachable but the GPU gives no audio: the story goes on in System Voice. */
+export const VOICE_NOT_RESPONDING = 'Cloned voice is not responding';
+
+// The start of a narrator story waits on the GPU for its first part (seconds when it works). A GPU
+// that hangs would keep the story on "Preparing" for good: past this it plays in System Voice.
+const STORY_START_TIMEOUT_MS = 45_000;
+
 /** A server message as one short line for the user: no URLs or setup hints. */
 const shortError = (message: string) => {
   if (/gpu|colab|kaggle|tunnel|notebook|cuda/i.test(message)) return GPU_NOT_CONNECTED;
@@ -42,25 +51,63 @@ const toVoice = (item: VoiceDto): Voice => ({
   audioUri: item.audioUri || item.audio_url,
 });
 
+const SOMETHING_WENT_WRONG = 'Something went wrong. Please try again.';
+
 const readError = async (response: Response) => {
+  let data: { detail?: unknown; message?: unknown };
   try {
-    const data = await response.json();
-    if (typeof data.detail === 'string') return shortError(data.detail);
-    return shortError(data.message || response.statusText);
+    data = await response.json();
   } catch {
-    return shortError(response.statusText);
+    // Not JSON: a tunnel's own error page, so the PC server isn't there.
+    return SERVER_NOT_CONNECTED;
   }
+  if (typeof data?.detail === 'string') return shortError(data.detail);
+  // FastAPI 422: a list of field errors; the first one's message is the reason.
+  if (Array.isArray(data?.detail)) {
+    const first: unknown = data.detail[0];
+    const msg = first && typeof first === 'object' ? (first as { msg?: unknown }).msg : undefined;
+    if (typeof msg === 'string' && msg.trim()) return shortError(msg);
+  }
+  if (typeof data?.message === 'string' && data.message.trim()) return shortError(data.message);
+  // The server answered, so it is reachable: never "Server not connected" here.
+  return SOMETHING_WENT_WRONG;
 };
 
-const apiFetch = async (path: string, init?: RequestInit) => {
-  try {
-    return await fetch(`${API_BASE_URL}${path}`, {
-      ...init,
-      headers: await withDeviceId(init?.headers as Record<string, string> | undefined),
-    });
-  } catch {
-    throw new Error(SERVER_NOT_CONNECTED);
-  }
+/** `timeout`: no answer by then, the request is dropped with its own message. `userId`: the
+ * account the request is made as (default: the active one at the call). An expired login is
+ * refreshed once and the request sent again. */
+const apiFetch = async (
+  path: string,
+  init?: RequestInit,
+  timeout?: { ms: number; message: string },
+  userId: number | null = getActiveUserId(),
+) => {
+  const send = async () => {
+    // Refreshed first when expired (e.g. right after switching account): no 401 and second send.
+    // Before the timer, so a refresh doesn't use up the request's time.
+    const token = await getFreshAccessToken(userId);
+    const controller = timeout ? new AbortController() : null;
+    const timer = controller && timeout ? setTimeout(() => controller.abort(), timeout.ms) : null;
+    try {
+      const response = await fetch(`${API_BASE_URL}${path}`, {
+        ...init,
+        headers: await withDeviceId({
+          ...(init?.headers as Record<string, string> | undefined),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        }),
+        signal: controller?.signal,
+      });
+      return { response, token };
+    } catch {
+      throw new Error(controller?.signal.aborted && timeout ? timeout.message : SERVER_NOT_CONNECTED);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+  const first = await send();
+  if (first.response.status !== 401 || userId === null) return first.response;
+  if (!(await refreshTokens(userId, first.token))) return first.response;
+  return (await send()).response;
 };
 
 export const fetchVoices = async (): Promise<Voice[]> => {
@@ -75,6 +122,9 @@ export const uploadVoice = async (
   languages: string[],
   audioUri: string,
 ): Promise<Voice> => {
+  // The account at the tap: reading the file and the health check take a moment, and a switch
+  // meanwhile must not save this recording for the other account.
+  const owner = getActiveUserId();
   const { base64, filename } = await readRecordingBase64(audioUri);
 
   // Offline, or a tunnel answering with its own error page: the server isn't there.
@@ -83,16 +133,21 @@ export const uploadVoice = async (
 
   // apiFetch turns only a lost connection into "Server not connected"; the server's own message,
   // e.g. "… failed: …", reaches the toast.
-  const response = await apiFetch('/v1/voices/json', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name,
-      languages,
-      audio_base64: base64,
-      filename,
-    }),
-  });
+  const response = await apiFetch(
+    '/v1/voices/json',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name,
+        languages,
+        audio_base64: base64,
+        filename,
+      }),
+    },
+    undefined,
+    owner,
+  );
   if (!response.ok) throw new Error(await readError(response));
   return toVoice((await response.json()) as VoiceDto);
 };
@@ -127,8 +182,6 @@ type StoryDto = {
   created_at: string;
 };
 
-const STORY_LANGUAGES: StoryLanguage[] = ['Hindi', 'English', 'Hinglish'];
-
 /** Server ids get a prefix, so they never match a built-in (`s1`) or older local (`s_…`) story id. */
 export const SERVER_STORY_PREFIX = 'srv_';
 
@@ -146,7 +199,8 @@ const toStory = (item: StoryDto): Story => {
     progress: 0,
     isFavorite: false,
     script: item.content,
-    language: STORY_LANGUAGES.find((language) => language === item.language) ?? 'English',
+    // One of the albums' languages (src/Data/albums.ts), else English like older stories.
+    language: isStoryLanguage(item.language) ? item.language : 'English',
     childName: item.child_name || undefined,
     age: item.age ?? undefined,
   };
@@ -186,10 +240,10 @@ export type StoryItem = {
 
 /**
  * A story start: `ready` is the saved file (instant). `streaming` is being read on the GPU one
- * chunk at a time: chunk 0 is ready now, the others once `waitStoryChunk` reports them, and the
- * whole file will be at `audioUrl`. `pending` is the same read without chunk info (its whole file
- * once `waitStoryAudio` reports ready). `cancelled` means the play was stopped before the server
- * started it.
+ * chunk at a time and plays from `playlistUrl` (HLS): one growing playlist the player follows by
+ * itself, closed once the story is read. The whole file will be at `audioUrl`. `pending` is the
+ * same read without a playlist (its whole file once `waitStoryAudio` reports ready). `cancelled`
+ * means the play was stopped before the server started it.
  */
 export type StoryRead =
   | { kind: 'ready'; key: string; audioUrl: string }
@@ -197,27 +251,43 @@ export type StoryRead =
       kind: 'streaming';
       key: string;
       audioUrl: string;
-      chunkUrls: string[];
-      /** Words in each chunk, to place a resume point and estimate the chunks not read yet. */
+      playlistUrl: string;
+      /** Words in each chunk, to estimate the length of the chunks not read yet. */
       chunkWords: number[];
+      /** Where the server continues the story (ms): the resume point, or with `resumeReset` the
+       * first part not read yet (the resume point was past it). */
+      startMs: number;
+      resumeReset: boolean;
     }
   | { kind: 'pending'; key: string; audioUrl: string }
   | { kind: 'cancelled' };
 
 export type StoryAudioStatus = { status: 'ready' | 'pending' } | { status: 'failed'; detail: string };
 
-/** Story in an enrolled narrator's voice. `playId` lets `cancelStoryPlay` stop its reading. */
+/** Story in an enrolled narrator's voice. `playId` lets `cancelStoryPlay` stop its reading;
+ * `resumeMs` (a story heard halfway) makes the server read on from there first. */
 export const readStory = async (
   text: string,
   language: string,
   voiceId: string,
   playId: string,
+  resumeMs = 0,
 ): Promise<StoryRead> => {
-  const response = await apiFetch('/v1/tts/stream', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, language, voice_id: voiceId, play_id: playId }),
-  });
+  const response = await apiFetch(
+    '/v1/tts/stream',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text,
+        language,
+        voice_id: voiceId,
+        play_id: playId,
+        resume_ms: Math.max(0, Math.round(resumeMs)),
+      }),
+    },
+    { ms: STORY_START_TIMEOUT_MS, message: VOICE_NOT_RESPONDING },
+  );
   if (!response.ok) throw new Error(await readError(response));
   const data = await response.json();
   if (data.cancelled) return { kind: 'cancelled' };
@@ -229,21 +299,20 @@ export const readStory = async (
   if (
     data.streaming &&
     typeof data.final_audio_url === 'string' &&
-    typeof data.first_chunk_url === 'string' &&
+    typeof data.playlist_url === 'string' &&
     chunkCount > 0
   ) {
-    // Chunk URLs on the same base the server gave chunk 0.
-    const firstChunkUrl: string = data.first_chunk_url;
-    const chunkUrls = Array.from({ length: chunkCount }, (_, index) =>
-      firstChunkUrl.replace(/\/chunk\/0$/, `/chunk/${index}`),
-    );
     const words: unknown[] = Array.isArray(data.chunk_words) ? data.chunk_words : [];
     return {
       kind: 'streaming',
       key,
       audioUrl: data.final_audio_url,
-      chunkUrls,
-      chunkWords: chunkUrls.map((_, index) => Math.max(1, Number(words[index]) || 1)),
+      playlistUrl: data.playlist_url,
+      chunkWords: Array.from({ length: chunkCount }, (_, index) =>
+        Math.max(1, Number(words[index]) || 1),
+      ),
+      startMs: Math.max(0, Number(data.start_ms) || 0),
+      resumeReset: Boolean(data.resume_reset),
     };
   }
   if (data.streaming && typeof data.final_audio_url === 'string') {
@@ -255,9 +324,40 @@ export const readStory = async (
 /** Waits (up to 25 s, server side) for the story's whole file. */
 export const waitStoryAudio = (key: string) => waitStoryFile(`/v1/tts/stream/${key}/final/wait`);
 
-/** Waits (up to 25 s, server side) for one chunk of a story being read. */
-export const waitStoryChunk = (key: string, index: number) =>
-  waitStoryFile(`/v1/tts/stream/${key}/chunk/${index}/wait`);
+/** A story being read: `made*` is the part that can be played (chunks from 0 without a gap). */
+export type StoryStreamStatus = {
+  status: 'ready' | 'generating' | 'failed' | 'stopped';
+  madeChunks: number;
+  madeMs: number;
+  detail: string;
+};
+
+const STREAM_STATUSES: StoryStreamStatus['status'][] = ['ready', 'generating', 'failed', 'stopped'];
+
+export const getStoryStatus = async (key: string): Promise<StoryStreamStatus> => {
+  const response = await apiFetch(`/v1/tts/stream/${key}/status`);
+  if (!response.ok) throw new Error(await readError(response));
+  const data = await response.json();
+  return {
+    status: STREAM_STATUSES.find((status) => status === data.status) ?? 'generating',
+    madeChunks: Math.max(0, Number(data.made_chunks) || 0),
+    madeMs: Math.max(0, Number(data.made_ms) || 0),
+    detail: shortError(String(data.detail || 'Story could not be read')),
+  };
+};
+
+/** The listener paused at `positionMs`: the server reads only a few chunks past it. Best effort. */
+export const pauseStoryStream = (key: string, positionMs: number) => {
+  void apiFetch(
+    `/v1/tts/stream/${key}/pause?position_ms=${Math.max(0, Math.round(positionMs))}`,
+    { method: 'POST' },
+  ).catch(() => undefined);
+};
+
+/** Playing again after a pause: the server reads on (also a stream stopped meanwhile). Best effort. */
+export const resumeStoryStream = (key: string) => {
+  void apiFetch(`/v1/tts/stream/${key}/resume`, { method: 'POST' }).catch(() => undefined);
+};
 
 const waitStoryFile = async (path: string): Promise<StoryAudioStatus> => {
   const response = await apiFetch(`${path}?timeout=25`);

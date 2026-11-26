@@ -1,3 +1,4 @@
+import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -62,6 +63,8 @@ const formatTime = (seconds: number) => {
 };
 
 export const AddVoiceScreen: React.FC = () => {
+  // Ends above the floating mini player while it shows, else a small gap.
+  const bottomSpace = useContentBottomSpace();
   const { voices, addVoice, setCurrentScreen, isPlaying, isPreparingAudio, pausePlayback } = useApp();
   const { colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
@@ -327,7 +330,7 @@ export const AddVoiceScreen: React.FC = () => {
 
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]}
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
       >
@@ -515,7 +518,7 @@ const makeStyles = (colors: ThemeColors) => ({
   container: { flex: 1, backgroundColor: colors.background },
   scroll: { flex: 1, overflow: 'visible' as const },
   // Extra bottom space so the privacy card clears the mini player.
-  content: { padding: spacing.md, paddingBottom: 140, overflow: 'visible' as const },
+  content: { padding: spacing.md, overflow: 'visible' as const },
   formGroup: { marginBottom: spacing.lg },
   langGroup: { zIndex: 20 },
   dropdownWrap: { position: 'relative' as const },

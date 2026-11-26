@@ -1,3 +1,4 @@
+import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import React, { useState } from 'react';
 import { FlatList, Pressable, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -13,6 +14,8 @@ import { normalize } from '@/storage/searchHistory';
 const formatLength = (seconds: number) => `${Math.max(1, Math.round(seconds / 60))} min`;
 
 export const FavoritesScreen: React.FC = () => {
+  // Ends above the floating mini player while it shows, else a small gap.
+  const bottomSpace = useContentBottomSpace();
   const { stories, activeStory, playingNarrator, playStory, setCurrentScreen, toggleFavorite } = useApp();
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
@@ -90,7 +93,7 @@ export const FavoritesScreen: React.FC = () => {
       <FlatList
         data={shown}
         keyExtractor={(story) => story.id}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: bottomSpace }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -204,8 +207,8 @@ const makeStyles = (colors: ThemeColors) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
-  // Extra bottom space so the last story clears the mini player.
-  list: { padding: spacing.md, paddingBottom: 140, flexGrow: 1 },
+  // The bottom space comes from useContentBottomSpace (follows the mini player).
+  list: { padding: spacing.md, flexGrow: 1 },
   count: { ...theme.typography.badge, color: colors.textMuted, marginBottom: spacing.sm, marginLeft: spacing.xs },
   row: {
     backgroundColor: colors.cardBg,

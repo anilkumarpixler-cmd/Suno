@@ -5,6 +5,7 @@ import {
   setDeviceMediaSession,
   stopDeviceMediaSession,
 } from '../../modules/suno-media-session';
+import { store } from '../store';
 import { Story } from '../Types';
 
 const ALBUM_TITLE = 'Suno Stories';
@@ -17,8 +18,8 @@ type UseDeviceMediaSessionArgs = {
   story: Story | null;
   narratorName?: string;
   isPlaying: boolean;
-  currentTime: number;
-  duration: number;
+  /** The player's story right now (its ref): ahead of `story` while a new story starts. */
+  currentStoryId: () => string | undefined;
   speed: number;
   /** True for System Voice; false while expo-audio plays the narrator track and owns focus. */
   manageAudioFocus: boolean;
@@ -39,8 +40,7 @@ export const useDeviceMediaSession = ({
   story,
   narratorName,
   isPlaying,
-  currentTime,
-  duration,
+  currentStoryId,
   speed,
   manageAudioFocus,
   onCommand,
@@ -70,8 +70,15 @@ export const useDeviceMediaSession = ({
   }, [active]);
 
   // Push on content / play-state changes, or when progress drifts from what the card shows.
-  useEffect(() => {
+  // Position and length come from the store (playback clock): checked on every clock update
+  // without redrawing the player for it.
+  const syncRef = useRef<(fromClock?: boolean) => void>(() => undefined);
+  syncRef.current = (fromClock = false) => {
     if (!active || !title) return;
+    // A clock update of a story this render doesn't show yet (it is starting): the redraw that
+    // follows pushes it with its own title, so the card never mixes two stories.
+    if (fromClock && currentStoryId() !== story?.id) return;
+    const { currentTime, duration } = store.getState().playback;
 
     const now = Date.now();
     const key = `${title}|${artist}|${isPlaying}|${duration}|${speed}|${manageAudioFocus}`;
@@ -92,5 +99,19 @@ export const useDeviceMediaSession = ({
       manageAudioFocus,
     });
     lastSyncRef.current = { key, position: currentTime, at: now, playing: isPlaying, speed };
-  }, [active, title, artist, isPlaying, currentTime, duration, speed, manageAudioFocus]);
+  };
+
+  useEffect(() => {
+    syncRef.current();
+  }, [active, title, artist, isPlaying, speed, manageAudioFocus]);
+
+  useEffect(() => {
+    let last = store.getState().playback;
+    return store.subscribe(() => {
+      const next = store.getState().playback;
+      if (next.currentTime === last.currentTime && next.duration === last.duration) return;
+      last = next;
+      syncRef.current(true);
+    });
+  }, []);
 };

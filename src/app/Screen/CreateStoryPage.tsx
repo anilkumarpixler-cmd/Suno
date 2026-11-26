@@ -1,3 +1,4 @@
+import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import React, { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -9,6 +10,7 @@ import { Header } from '@/components/Common/header';
 import { borderRadius, spacing, theme, ThemeColors } from '@/Theme/Index';
 import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
 import { StoryLanguage } from '@/Types';
+import { STORY_ALBUMS } from '@/Data/albums';
 import { mapStoryTypeToCategory, STORY_TYPES } from '@/services/storySpeech';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { showToast } from '@/components/Common/Toast';
@@ -74,7 +76,7 @@ const HeroCard: React.FC<{ childName: string }> = ({ childName }) => {
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={styles.heroCard}>
-      <Text style={styles.heroTitle} numberOfLines={2} ellipsizeMode="tail">{`A story made just for ${user?.username}.`}</Text>
+      <Text style={styles.heroTitle} numberOfLines={2} ellipsizeMode="tail">{`A story made just for ${user?.name}.`}</Text>
       <Text style={styles.heroDescription}>
         Choose a few details and Suno creates a{`\n`}personalized story in your chosen family
         {`\n`}voice.
@@ -83,6 +85,15 @@ const HeroCard: React.FC<{ childName: string }> = ({ childName }) => {
   );
 };
 
+// A new story's language until another pill is picked.
+const DEFAULT_LANGUAGE: StoryLanguage = 'Hindi';
+
+// The albums' languages and labels (src/Data/albums.ts), the default first: हिंदी, English, Hinglish.
+const LANGUAGE_OPTIONS = [
+  ...STORY_ALBUMS.filter((album) => album.language === DEFAULT_LANGUAGE),
+  ...STORY_ALBUMS.filter((album) => album.language !== DEFAULT_LANGUAGE),
+];
+
 const LanguageSelector: React.FC<{
   selected: StoryLanguage;
   onChange: (language: StoryLanguage) => void;
@@ -90,23 +101,17 @@ const LanguageSelector: React.FC<{
   const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.languageRow}>
-      {(
-        [
-          { label: 'हिंदी', value: 'Hindi' as const },
-          { label: 'English', value: 'English' as const },
-          { label: 'Hinglish', value: 'Hinglish' as const },
-        ] as const
-      ).map((language) => (
+      {LANGUAGE_OPTIONS.map((album) => (
         <Pressable
-          key={language.value}
-          style={[styles.languagePill, selected === language.value && styles.selectedLanguage]}
-          onPress={() => onChange(language.value)}>
+          key={album.language}
+          style={[styles.languagePill, selected === album.language && styles.selectedLanguage]}
+          onPress={() => onChange(album.language)}>
           <Text
             style={[
               styles.languageText,
-              selected === language.value && styles.selectedLanguageText,
+              selected === album.language && styles.selectedLanguageText,
             ]}>
-            {language.label}
+            {album.label}
           </Text>
         </Pressable>
       ))}
@@ -115,17 +120,20 @@ const LanguageSelector: React.FC<{
 };
 
 export const CreateStoryScreen: React.FC = () => {
-  const { voices, stories, defaultNarratorId, createNewStory, setCurrentScreen } = useApp();
+  // Ends above the floating mini player while it shows, else a small gap.
+  const bottomSpace = useContentBottomSpace();
+  const { voices, stories, createNewStory, setCurrentScreen } = useApp();
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
   // A clean form every time: no name or age carried over from the last story.
   const [childName, setChildName] = useState('');
   const [age, setAge] = useState('');
-  const [language, setLanguage] = useState<StoryLanguage>('Hindi');
+  const [language, setLanguage] = useState<StoryLanguage>(DEFAULT_LANGUAGE);
   const [title, setTitle] = useState('');
   const [topic, setTopic] = useState('');
   const [storyType, setStoryType] = useState('');
-  const [narratorId, setNarratorId] = useState(defaultNarratorId);
+  // Starts on System Voice (''); a cloned voice only when the user picks one.
+  const [narratorId, setNarratorId] = useState('');
   const [openDropdown, setOpenDropdown] = useState<DropdownKey | null>(null);
   const [duplicateTitle, setDuplicateTitle] = useState<string | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -217,6 +225,7 @@ export const CreateStoryScreen: React.FC = () => {
         setTitle('');
         setTopic('');
         setStoryType('');
+        setNarratorId('');
         setErrors({});
       })
       .catch((error: unknown) => {
@@ -230,13 +239,13 @@ export const CreateStoryScreen: React.FC = () => {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Header showBack onBack={() => setCurrentScreen('Home')} title="Create a Story" />
 
       {/* Pads by only the part of the screen the keyboard covers (edge-to-edge draws it over the app). */}
       <KeyboardAvoidingView style={styles.keyboardArea} behavior="padding">
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets>
@@ -370,8 +379,8 @@ export default CreateStoryScreen;
 const makeStyles = (colors: ThemeColors) => ({
   container: { flex: 1, backgroundColor: colors.background },
   keyboardArea: { flex: 1 },
-  // Extra bottom space so the Create button clears the mini player.
-  content: { paddingHorizontal: 16, paddingTop: 28, paddingBottom: 140 },
+  // The bottom space comes from useContentBottomSpace (follows the mini player).
+  content: { paddingHorizontal: 16, paddingTop: 28 },
   heroCard: {
     minHeight: 194,
     borderRadius: 28,

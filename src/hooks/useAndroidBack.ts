@@ -12,6 +12,9 @@ const EXIT_WINDOW_MS = 2000;
 const BACK_TARGET: Record<Exclude<RootScreen, 'Home' | 'Login'>, RootScreen> = {
   Signup: 'Login',
   Account: 'Profile',
+  AccountEdit: 'Account',
+  Security: 'Profile',
+  ChangePassword: 'Security',
   Search: 'Home',
   Voices: 'Home',
   Create: 'Home',
@@ -20,9 +23,12 @@ const BACK_TARGET: Record<Exclude<RootScreen, 'Home' | 'Login'>, RootScreen> = {
   NowPlaying: 'Home',
   AddVoice: 'Voices',
   Favorites: 'NowPlaying',
+  Recent: 'NowPlaying',
   Albums: 'NowPlaying',
   SleepTimer: 'Profile',
   Appearance: 'Profile',
+  About: 'Profile',
+  Help: 'Profile',
 };
 
 /** Android hardware Back: other screens go to their parent; Home needs two presses to exit. */
@@ -30,8 +36,16 @@ export const useAndroidBack = (
   currentScreen: RootScreen,
   setCurrentScreen: (screen: RootScreen) => void,
   narratorPickerStoryId: string | null,
+  /** Login opened from Profile to add another account: Back returns to Profile. */
+  addingAccount = false,
+  /** Sleep timer opened from Now Playing's ⋮ menu goes back there (else Profile). */
+  sleepTimerReturn: RootScreen = 'Profile',
 ) => {
+  const sleepReturnRef = useRef(sleepTimerReturn);
+  sleepReturnRef.current = sleepTimerReturn;
   const lastPressRef = useRef(0);
+  const addingAccountRef = useRef(addingAccount);
+  addingAccountRef.current = addingAccount;
   // Refs: the context re-renders on every playback tick, the listener is added once.
   const screenRef = useRef(currentScreen);
   screenRef.current = currentScreen;
@@ -44,9 +58,20 @@ export const useAndroidBack = (
     if (Platform.OS !== 'android') return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       const screen = screenRef.current;
+      // Adding an account: Login goes back to Profile (the current account stays logged in).
+      if (screen === 'Login' && addingAccountRef.current) {
+        navigateRef.current('Profile');
+        return true;
+      }
       // Login is the first screen when signed out: like Home, two presses close the app.
       if (screen !== 'Home' && screen !== 'Login') {
-        navigateRef.current(screen === 'Voices' && pickerRef.current ? 'NowPlaying' : BACK_TARGET[screen]);
+        const target =
+          screen === 'Voices' && pickerRef.current
+            ? 'NowPlaying'
+            : screen === 'SleepTimer'
+              ? sleepReturnRef.current
+              : BACK_TARGET[screen];
+        navigateRef.current(target);
         return true;
       }
       const now = Date.now();
