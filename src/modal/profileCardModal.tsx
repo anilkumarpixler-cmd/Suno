@@ -2,7 +2,6 @@ import { Modal, Pressable, Share, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { showToast } from '../components/Common/Toast';
 import { APP_NAME, shareFooter } from '../constants/appInfo';
 import { theme, ThemeColors } from '../Theme/Index';
@@ -23,7 +22,6 @@ type ProfileCardModalProps = {
 export const ProfileCardModal = ({ visible, name, email, onClose }: ProfileCardModalProps) => {
   const styles = useThemedStyles(makeStyles);
   const { colors, gradients } = useAppTheme();
-  const insets = useSafeAreaInsets();
   const initial = (name || email || '?').charAt(0).toUpperCase();
 
   const handleShare = async () => {
@@ -42,24 +40,11 @@ export const ProfileCardModal = ({ visible, name, email, onClose }: ProfileCardM
       transparent
       animationType="fade"
       supportedOrientations={['portrait', 'landscape']}
-      // Under the status bar too, so the ✕ can sit in the screen's top-right corner.
+      // Under the status bar too: the dark backdrop covers the whole screen.
       statusBarTranslucent
       onRequestClose={onClose}>
+      {/* Closes with the card's Close button, a tap outside the card or Back. */}
       <Pressable style={styles.overlay} onPress={onClose}>
-        {/* ✕ in the screen's top-right corner (below the status bar), outside the card. */}
-        <Pressable
-          style={({ pressed }) => [
-            styles.outsideClose,
-            { top: insets.top + 8, right: insets.right + 12 },
-            pressed && styles.pressed,
-          ]}
-          onPress={onClose}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Close">
-          {/* White on the dark see-through background, in light and dark mode. */}
-          <MaterialIcons name="close" size={28} color="#FFFFFF" />
-        </Pressable>
         <View style={styles.cardWrap}>
         <Pressable
           style={styles.card}
@@ -129,12 +114,6 @@ const makeStyles = (colors: ThemeColors) => ({
   },
   // The card's width (as before).
   cardWrap: { width: '85%' as const, maxWidth: 380 },
-  // ✕ in the screen's top-right corner (top / right from the safe area): just the icon.
-  outsideClose: {
-    position: 'absolute' as const,
-    padding: 4,
-    zIndex: 1,
-  },
   card: {
     alignSelf: 'stretch' as const,
     alignItems: 'center' as const,

@@ -107,7 +107,10 @@ const RECONNECT_POLL_MS = 5000;
 // While there's no network: how often it is asked whether it's back.
 const NETWORK_CHECK_MS = 2000;
 // After the network came back: a failed request in this time doesn't say "No network connection".
-const BACK_ONLINE_GRACE_MS = 6000;
+// Longer than one whole check (ask ≤5 s, wait 3 s, ask again ≤5 s) and the first 10 s background
+// check: at 6 s it ran out before their answer, and a slow answer right after reconnecting
+// flashed red again after "Back online".
+const BACK_ONLINE_GRACE_MS = 20000;
 // Without the network library: while online, how often the internet is checked in the background.
 const NETWORK_WATCH_MS = 10000;
 // A failed server request with no internet answer: asked once more after this; only a second
@@ -169,6 +172,10 @@ const screenRoutes: Record<RootScreen, string> = {
   AccountEdit: '/Screen/AccountEditPage',
   Security: '/Screen/SecurityPage',
   ChangePassword: '/Screen/ChangePasswordPage',
+  AccountManagement: '/Screen/AccountManagementPage',
+  DeactivateAccount: '/Screen/DeactivateAccountPage',
+  DeleteAccount: '/Screen/DeleteAccountPage',
+  Privacy: '/Screen/PrivacyPage',
   About: '/Screen/AboutPage',
   Help: '/Screen/HelpPage',
 };
@@ -344,6 +351,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   /** The network is back: "Back online" now (from "No network connection" only). */
   const markBackOnline = () => {
     backOnlineAtRef.current = Date.now();
+    // The internet just answered: a server request failing in the next 30 s (the PC server out of
+    // reach on mobile data) is the server, with no new internet check that could fail slowly.
+    internetOkAtRef.current = Date.now();
     setConnection((current) => (current === 'noNetwork' ? 'online' : current));
   };
   /** A server request worked: clears "Server not connected" only. "No network connection" →
@@ -529,10 +539,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         void refreshStories();
       }
     });
-    // The network library (after a rebuild): Wi-Fi / data off â†’ "No network connection" at once;
-    // back on â†’ the lists load again straight away (no waiting for the 5 s retry).
-    const offNetwork = onNetworkChange((online) => {
+    // The network library (after a rebuild): Wi-Fi / data off → "No network connection" at once;
+    // back on → the lists load again straight away (no waiting for the 5 s retry).
+    const offNetwork = onNetworkChange((online, reason) => {
       if (!online) {
+        // Just after "Back online", "connected but no internet" is Android still checking the
+        // network that came back (mobile data often takes 5–10 s): no red then. A network really
+        // without internet is caught after the grace by the next failed request's check
+        // (noteServerFailed). Wi-Fi / data switched off: red at once, always.
+        const justBack = Date.now() - backOnlineAtRef.current < BACK_ONLINE_GRACE_MS;
+        if (reason === 'noInternet' && justBack) return;
         setConnection('noNetwork');
         return;
       }
@@ -548,7 +564,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   // No network: every 2 s ask whether it's back (the network library tells at once after a
-  // rebuild; this covers a build without it). Back â†’ "Back online" now, then the lists reload.
+  // rebuild; this covers a build without it). Back → "Back online" now, then the lists reload.
   useEffect(() => {
     if (connection !== 'noNetwork') return;
     const interval = setInterval(() => {

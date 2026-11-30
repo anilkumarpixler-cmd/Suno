@@ -18,6 +18,8 @@ export type SupportField = {
   /** One line (e.g. an age) instead of a text box. */
   singleLine?: boolean;
   keyboardType?: 'default' | 'number-pad';
+  /** Pick one of these (pills) instead of typing; `placeholder` is then unused. */
+  choices?: string[];
 };
 
 export type SupportSheet = {
@@ -116,6 +118,27 @@ export const SupportSheetModal = ({ visible, sheet, onClose, onSend }: SupportSh
                       {field.label}
                       {field.required ? '' : ' (optional)'}
                     </Text>
+                    {field.choices ? (
+                      // One pick, as Create Story's language pills.
+                      <View style={styles.choiceRow} accessibilityRole="radiogroup">
+                        {field.choices.map((choice) => {
+                          const selected = values[field.key] === choice;
+                          return (
+                            <Pressable
+                              key={choice}
+                              style={[styles.choice, selected && styles.choiceSelected]}
+                              onPress={() => setValues((prev) => ({ ...prev, [field.key]: choice }))}
+                              accessibilityRole="radio"
+                              accessibilityState={{ checked: selected }}
+                              accessibilityLabel={choice}>
+                              <Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>
+                                {choice}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    ) : (
                     <TextInput
                       style={[styles.input, field.singleLine && styles.inputSingle]}
                       value={values[field.key] ?? ''}
@@ -129,6 +152,7 @@ export const SupportSheetModal = ({ visible, sheet, onClose, onSend }: SupportSh
                       maxLength={field.singleLine ? 40 : 1000}
                       accessibilityLabel={field.label}
                     />
+                    )}
                   </View>
                 ))}
 
@@ -192,6 +216,20 @@ const makeStyles = (colors: ThemeColors) => ({
     ...theme.typography.body,
   },
   inputSingle: { minHeight: 48, paddingTop: 0, paddingBottom: 0 },
+  choiceRow: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8, marginBottom: 16 },
+  choice: {
+    minHeight: 40,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    backgroundColor: colors.cardBg,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  choiceSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  choiceText: { ...theme.typography.badge, color: colors.textDark },
+  choiceTextSelected: { color: colors.onPrimary },
   row: { flexDirection: 'row' as const, gap: 10, marginTop: 4 },
   cancel: {
     flex: 1,

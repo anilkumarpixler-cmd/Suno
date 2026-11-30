@@ -12,11 +12,19 @@ type ProfileMoreMenuProps = {
   onShare: () => void;
   /** Opens the account's QR code (a contact card to scan). */
   onShowQr: () => void;
+  /** The ⋮ icon's colour on a coloured background (My account's gradient top). */
+  iconColor?: string;
 };
 
 /** My account header ⋮: a sheet from the bottom (the same as Now Playing's ⋮ and the account
  * switcher) with the account and Share profile. Drag / flick down, tap outside or Back close it. */
-export const ProfileMoreMenu: React.FC<ProfileMoreMenuProps> = ({ name, email, onShare, onShowQr }) => {
+export const ProfileMoreMenu: React.FC<ProfileMoreMenuProps> = ({
+  name,
+  email,
+  onShare,
+  onShowQr,
+  iconColor,
+}) => {
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -26,13 +34,16 @@ export const ProfileMoreMenu: React.FC<ProfileMoreMenuProps> = ({ name, email, o
   return (
     <>
       <Pressable
-        style={({ pressed }) => [styles.moreButton, (pressed || menuOpen) && styles.morePressed]}
+        style={({ pressed }) => [
+          styles.moreButton,
+          (pressed || menuOpen) && (iconColor ? { backgroundColor: `${iconColor}33` } : styles.morePressed),
+        ]}
         onPress={() => setMenuOpen(true)}
         hitSlop={6}
         accessibilityRole="button"
         accessibilityLabel="More options"
         accessibilityState={{ expanded: menuOpen }}>
-        <MaterialIcons name="more-vert" size={24} color={colors.textDark} />
+        <MaterialIcons name="more-vert" size={24} color={iconColor ?? colors.textDark} />
       </Pressable>
       <DraggableSheet
         visible={menuOpen}

@@ -26,15 +26,19 @@ export const useAccountSwitcher = () => {
   // Log out of this account only (Profile and My account): the story stops, then the next saved
   // account is active (back on Profile, so nobody stays on a page showing someone else's
   // details), or with none left the app goes to Login.
-  const logoutCurrent = () => {
+  // `doneMessage` (Deactivate / Delete account): said instead of "Logged out".
+  const logoutCurrent = (doneMessage?: string) => {
     const leaving = name;
     closePlayer();
     void logout().then((next) => {
       if (!next) {
-        showToast('Logged out', 'success');
+        showToast(doneMessage ?? 'Logged out', 'success');
         return;
       }
-      showToast(`Logged out of ${leaving}. Now using ${next.name}.`, 'success');
+      showToast(
+        `${doneMessage ?? `Logged out of ${leaving}.`} Now using ${next.name}.`,
+        'success',
+      );
       setCurrentScreen('Profile');
     });
   };

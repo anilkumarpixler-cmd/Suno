@@ -139,7 +139,7 @@ const settings: Array<{
   // Subtitle is the live count from the server's voice list (see familyVoicesLabel).
   { id: 'familyVoices', title: 'Family voices', subtitle: '', icon: 'microphone', destination: 'Voices' },
   { id: 'security', title: 'Security', subtitle: 'Change password', icon: 'shield', destination: 'Security' },
-  { id: 'privacy', title: 'Privacy & voice data', subtitle: 'Manage recordings', icon: 'lock' },
+  { id: 'privacy', title: 'Privacy', subtitle: 'Manage recordings', icon: 'lock', destination: 'Privacy' },
   { id: 'help', title: 'Help & Support', subtitle: 'FAQs and contact', icon: 'help', destination: 'Help' },
   { id: 'about', title: 'About Suno', subtitle: `Version ${APP_VERSION}`, icon: 'info', destination: 'About' },
 ];

@@ -79,10 +79,17 @@ export const hasInternet = async (): Promise<boolean> => {
 // reports when asked again, is passed on (no green → red flash). Wi-Fi / data switched off: at once.
 const OFFLINE_SETTLE_MS = 5000;
 
-/** Called with true the moment the network is back, and with false once it has really been gone
- * for OFFLINE_SETTLE_MS (NetInfo only; without it, nothing: the app's checks notice instead).
- * Returns the unsubscribe. */
-export const onNetworkChange = (listener: (online: boolean) => void): (() => void) => {
+/** Why the network library says offline: Wi-Fi / data switched off, or connected but Android says
+ * there's no internet behind it (also what it says for a few seconds while checking a network
+ * that just came back). */
+export type OfflineReason = 'switchedOff' | 'noInternet';
+
+/** Called with true the moment the network is back, and with false (and why) once it has really
+ * been gone for OFFLINE_SETTLE_MS (NetInfo only; without it, nothing: the app's checks notice
+ * instead). Returns the unsubscribe. */
+export const onNetworkChange = (
+  listener: (online: boolean, reason?: OfflineReason) => void,
+): (() => void) => {
   if (!NetInfo) return () => undefined;
   let last: boolean | null = null;
   let offlineTimer: ReturnType<typeof setTimeout> | null = null;
@@ -91,6 +98,12 @@ export const onNetworkChange = (listener: (online: boolean) => void): (() => voi
     offlineTimer = null;
   };
   const unsubscribe = NetInfo.addEventListener((state) => {
+    // Dev only: the real order of Android's reports, to see what a reconnect looks like.
+    if (__DEV__) {
+      console.log(
+        `[NETWORK] connected=${state.isConnected} reachable=${state.isInternetReachable} type=${state.type}`,
+      );
+    }
     const online = !isOffline(state);
     if (online) {
       // Back (or a blip that already ended): at once, and a pending "offline" is dropped.
@@ -106,7 +119,7 @@ export const onNetworkChange = (listener: (online: boolean) => void): (() => voi
     if (state.isConnected === false) {
       cancelOffline();
       last = false;
-      listener(false);
+      listener(false, 'switchedOff');
       return;
     }
     // Connected but "no internet" for now: often Android still checking a network that just came
@@ -119,7 +132,7 @@ export const onNetworkChange = (listener: (online: boolean) => void): (() => voi
           // Back meanwhile, or already reported (switched off): nothing to do.
           if (!isOffline(latest) || last === false) return;
           last = false;
-          listener(false);
+          listener(false, latest.isConnected === false ? 'switchedOff' : 'noInternet');
         })
         .catch(() => undefined);
     }, OFFLINE_SETTLE_MS);

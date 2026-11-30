@@ -70,13 +70,16 @@ const HeroCard: React.FC<{ childName: string }> = ({ childName }) => {
   const styles = useThemedStyles(makeStyles);
   const { gradients } = useAppTheme();
   const { user } = useAuth();
+  // The first name only (a long full name doesn't fit the banner); none (an older login, or for a
+  // moment while logging out) → "you".
+  const firstName = user?.name?.trim().split(/\s+/)[0] ?? '';
   return (
     <LinearGradient
       colors={[...gradients.createHero]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={styles.heroCard}>
-      <Text style={styles.heroTitle} numberOfLines={2} ellipsizeMode="tail">{`A story made just for ${user?.name}.`}</Text>
+      <Text style={styles.heroTitle} numberOfLines={2} ellipsizeMode="tail">{`A story made just for ${firstName || 'you'}.`}</Text>
       <Text style={styles.heroDescription}>
         Choose a few details and Suno creates a{`\n`}personalized story in your chosen family
         {`\n`}voice.

@@ -11,8 +11,9 @@ import { useAuth } from '@/Context/AuthContext';
 import { theme, ThemeColors } from '@/Theme/Index';
 import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
 
-/** My account → ✎: change the account's name. Saved on this phone (renameAccount): the server has
- * no way to change it. The email is the login, so it is shown but can't be edited. */
+/** My account → ✎: change the account's name. Saved on the server, then on this phone
+ * (renameAccount), so every phone shows it. The email is the login, so it is shown but can't be
+ * edited. */
 export const AccountEditScreen: React.FC = () => {
   const bottomSpace = useContentBottomSpace();
   const { setCurrentScreen } = useApp();
@@ -43,9 +44,11 @@ export const AccountEditScreen: React.FC = () => {
         showToast('Name updated', 'success');
         setCurrentScreen('Account');
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         setSaving(false);
-        showToast('Could not save the name. Please try again.', 'error');
+        // The server's reason ("Server not connected", "Name must be at least 3 characters"…).
+        const message = error instanceof Error && error.message ? error.message : '';
+        showToast(message || 'Could not save the name. Please try again.', 'error');
       });
   };
 

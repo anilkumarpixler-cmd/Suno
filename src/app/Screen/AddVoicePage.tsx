@@ -402,7 +402,7 @@ export const AddVoiceScreen: React.FC = () => {
               <MaterialIcons name="mic" size={28} color={isRecording ? colors.danger : colors.primary} />
             </View>
           </MicPulse>
-          <Text style={styles.recTitle}>
+          <Text style={styles.recTitle} textBreakStrategy="simple">
             {isRecording ? 'Recording Voice...' : isRecorded ? 'Voice Recorded' : 'Record your voice'}
           </Text>
           <Text style={styles.recSub}>
@@ -591,7 +591,14 @@ const makeStyles = (colors: ThemeColors) => ({
   },
   // MicPulse sets the spacing below the mic.
   micCircleInPulse: { marginBottom: 0 },
-  recTitle: { ...theme.typography.cardTitle, color: colors.textDark },
+  // Full box width, centred: sized to its own text, Android phones with a wider system font
+  // pushed the last word onto a hidden second line ("Voice Recorded" showed only "Voice").
+  recTitle: {
+    ...theme.typography.cardTitle,
+    color: colors.textDark,
+    alignSelf: 'stretch' as const,
+    textAlign: 'center' as const,
+  },
   recSub: { ...theme.typography.caption, color: colors.textMuted, textAlign: 'center' as const, marginTop: 4, marginBottom: 16 },
   timerText: { ...theme.typography.hero, fontSize: 24, lineHeight: 30, color: colors.primary, marginBottom: 12 },
   recBtn: {

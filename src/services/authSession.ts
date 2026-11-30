@@ -3,8 +3,11 @@ import {
   AuthTokens,
   AuthUser,
   changePasswordRequest,
+  deactivateRequest,
+  deleteAccountRequest,
   logoutRequest,
   refreshRequest,
+  updateProfileRequest,
 } from './authApi';
 import { saveTokens, type AuthSession } from '../storage/authVault';
 
@@ -137,6 +140,60 @@ export const changePassword = async (currentPassword: string, newPassword: strin
   if (!reply) throw new AuthError('Please log in again', 401);
   await keepNewTokens(userId, reply.tokens, reply.user);
 };
+
+/** Saves a new name for the active account on the server (every phone and the next login show
+ * it). An expired access token is refreshed once and the change sent again. Returns the account as
+ * the server saved it; throws an AuthError (status 0: server not reached). */
+export const updateProfile = async (name: string): Promise<AuthUser> => {
+  const userId = activeId;
+  if (userId === null) throw new AuthError('Please log in again', 401);
+  const send = async () => {
+    const token = await getFreshAccessToken(userId);
+    if (!token) throw new AuthError('Please log in again', 401);
+    try {
+      return await updateProfileRequest(token, name);
+    } catch (error) {
+      if (error instanceof AuthError && error.status === 401) {
+        if (await refreshTokens(userId, token)) return null;
+      }
+      throw error;
+    }
+  };
+  const user = (await send()) ?? (await send());
+  if (!user) throw new AuthError('Please log in again', 401);
+  return user;
+};
+
+/** Sends `call` with the active account's access token; an expired one is refreshed once and the
+ * call sent again. Throws an AuthError (status 0: server not reached). */
+const sendAsActive = async <T,>(call: (token: string) => Promise<T>): Promise<T> => {
+  const userId = activeId;
+  if (userId === null) throw new AuthError('Please log in again', 401);
+  const send = async (): Promise<{ value: T } | null> => {
+    const token = await getFreshAccessToken(userId);
+    if (!token) throw new AuthError('Please log in again', 401);
+    try {
+      return { value: await call(token) };
+    } catch (error) {
+      if (error instanceof AuthError && error.status === 401) {
+        if (await refreshTokens(userId, token)) return null;
+      }
+      throw error;
+    }
+  };
+  const result = (await send()) ?? (await send());
+  if (!result) throw new AuthError('Please log in again', 401);
+  return result.value;
+};
+
+/** My account → Deactivate on the server: every login of the account ends (this phone then logs
+ * out). Logging in again reactivates it. */
+export const deactivateAccount = () => sendAsActive((token) => deactivateRequest(token));
+
+/** My account → Delete account on the server, after checking the password: deleted after 7 days
+ * unless the user logs in again. Returns that time (ISO). Throws an AuthError (400: wrong password). */
+export const deleteAccount = (password: string) =>
+  sendAsActive((token) => deleteAccountRequest(token, password));
 
 /** Cancels a refresh token on the server (log out). Offline it simply runs out there. */
 export const revokeOnServer = (refreshToken: string | undefined) => {

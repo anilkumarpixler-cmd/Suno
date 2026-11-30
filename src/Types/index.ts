@@ -97,5 +97,9 @@ export type RootScreen =
   | 'AccountEdit'
   | 'Security'
   | 'ChangePassword'
+  | 'AccountManagement'
+  | 'DeactivateAccount'
+  | 'DeleteAccount'
+  | 'Privacy'
   | 'About'
   | 'Help';

@@ -83,7 +83,12 @@ export const NetworkBanner = ({ bottom, onShownChange }: NetworkBannerProps) => 
     transform: [{ translateY: (1 - progress.value) * 16 }],
   }));
 
-  const backOnline = mode === 'backOnline';
+  // What the bar last showed: while it fades out ('hidden') it keeps that colour and text. Read
+  // from `mode` alone, a hiding green "Back online" turned red "No network connection" for its
+  // whole fade, which looked like the network was lost again.
+  const lastShownRef = useRef<Exclude<Mode, 'hidden'>>('offline');
+  if (mode !== 'hidden') lastShownRef.current = mode;
+  const backOnline = lastShownRef.current === 'backOnline';
   const label = backOnline ? 'Back online' : 'No network connection';
 
   return (

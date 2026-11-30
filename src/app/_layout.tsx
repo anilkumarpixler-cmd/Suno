@@ -147,6 +147,10 @@ function AppNavigator() {
           <Stack.Screen name="Screen/AccountEditPage" />
           <Stack.Screen name="Screen/SecurityPage" />
           <Stack.Screen name="Screen/ChangePasswordPage" />
+          <Stack.Screen name="Screen/AccountManagementPage" />
+          <Stack.Screen name="Screen/DeactivateAccountPage" />
+          <Stack.Screen name="Screen/DeleteAccountPage" />
+          <Stack.Screen name="Screen/PrivacyPage" />
           <Stack.Screen name="Screen/AboutPage" />
           <Stack.Screen name="Screen/HelpPage" />
           {/* Widget link with Suno closed: plays the story or album, then Now Playing at once. */}

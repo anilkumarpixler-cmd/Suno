@@ -9,9 +9,11 @@ interface HeaderProps {
   showBack?: boolean;
   onBack?: () => void;
   rightElement?: React.ReactNode;
+  /** Back arrow and title colour on a coloured background (My account's gradient top). */
+  tint?: string;
 }
 
-export const Header: React.FC<HeaderProps> = ({ title, showBack, onBack, rightElement }) => {
+export const Header: React.FC<HeaderProps> = ({ title, showBack, onBack, rightElement, tint }) => {
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
 
@@ -19,7 +21,7 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack, onBack, rightEl
     <View style={styles.container}>
       {showBack ? (
         <TouchableOpacity onPress={onBack} style={styles.side} accessibilityLabel="Go back">
-          <MaterialIcons name="chevron-left" size={32} color={colors.textDark} />
+          <MaterialIcons name="chevron-left" size={32} color={tint ?? colors.textDark} />
         </TouchableOpacity>
       ) : (
         <View style={[styles.side, styles.logoSide]}>
@@ -28,7 +30,7 @@ export const Header: React.FC<HeaderProps> = ({ title, showBack, onBack, rightEl
           </Text>
         </View>
       )}
-      <Text style={styles.title} numberOfLines={1}>
+      <Text style={[styles.title, tint ? { color: tint } : null]} numberOfLines={1}>
         {title?.trim() ?? ''}
       </Text>
       <View style={styles.side}>{rightElement}</View>

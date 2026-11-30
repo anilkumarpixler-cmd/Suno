@@ -5,7 +5,9 @@ import {
   onTokensRefreshed,
   revokeOnServer,
   setSessions,
+  updateProfile,
 } from '../services/authSession';
+import { showToast } from '../components/Common/Toast';
 import { setVoiceOwner } from '../services/deviceId';
 import { EMPTY_VAULT, readVault, Vault, writeVault } from '../storage/authVault';
 
@@ -19,7 +21,9 @@ type AuthContextValue = {
   user: AuthUser | null;
   /** Every account saved on this phone, newest login first (the active one included). */
   accounts: AuthUser[];
-  login: (email: string, password: string) => Promise<void>;
+  /** `reactivate`: the user agreed to reactivate a deactivated account (a first try is refused
+   * with an AuthError of status 409). */
+  login: (email: string, password: string, reactivate?: boolean) => Promise<void>;
   /** Creates the account; the server signs it in straight away. */
   signup: (name: string, email: string, password: string) => Promise<void>;
   /** Logs out of the active account only: the next saved one becomes active, if any (returned);
@@ -27,8 +31,8 @@ type AuthContextValue = {
   logout: () => Promise<AuthUser | null>;
   /** Makes a saved account the active one, without a password. */
   switchAccount: (userId: number) => Promise<void>;
-  /** Edit account: a new name for the active account, saved on this phone (the server has no way
-   * to change it, so a new login there brings back the server's name). */
+  /** Edit account: a new name for the active account, saved on the server (PATCH /auth/me) and
+   * then on this phone. Throws (AuthError) when the server can't save it. */
   renameAccount: (name: string) => Promise<void>;
   /** Login / Signup are open from Profile to add another account (the current one stays in). */
   addingAccount: boolean;
@@ -138,8 +142,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       accounts,
       welcomeName,
       clearWelcome: () => setWelcomeName(null),
-      login: async (email, password) => {
-        await signIn(await loginRequest(email.trim().toLowerCase(), password));
+      login: async (email, password, reactivate = false) => {
+        const reply = await loginRequest(email.trim().toLowerCase(), password, reactivate);
+        await signIn(reply);
+        // The server ended a Deactivate / "Delete in 7 days" with this login.
+        if (reply.restored === 'reactivated') {
+          showToast('Welcome back! Your account is active again.', 'success');
+        } else if (reply.restored === 'deletion_cancelled') {
+          showToast('Account deletion cancelled.', 'success');
+        }
       },
       signup: async (name, email, password) => {
         await signIn(await signupRequest(name.trim(), email.trim().toLowerCase(), password));
@@ -163,11 +174,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await apply({ ...vault, activeId: userId });
       },
       renameAccount: async (name) => {
+        // Saved on the server first (throws when it can't be): then this phone keeps the name
+        // exactly as the server saved it.
+        const saved = await updateProfile(name);
         const vault = vaultRef.current;
         await apply({
           ...vault,
           sessions: vault.sessions.map((session) =>
-            session.user.id === vault.activeId ? { ...session, user: { ...session.user, name } } : session,
+            session.user.id === saved.id ? { ...session, user: { ...session.user, name: saved.name } } : session,
           ),
         });
       },
