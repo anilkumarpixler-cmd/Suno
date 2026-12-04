@@ -3,8 +3,17 @@ import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '@/Context/AuthContext';
 import type { ServerLogin } from '@/services/authApi';
-import { getServerLoginHistory, logoutServerLogins } from '@/services/authSession';
-import { dismissLoginAlertNotification, notifyLoginAlerts } from '@/services/loginAlertNotifier';
+import { useApp } from '@/Context/AppContext';
+import { showToast } from '@/components/Common/Toast';
+import {
+  getServerLoginHistory,
+  logoutServerLogins,
+  registerPushToken,
+  secureAccount,
+} from '@/services/authSession';
+import { getDeviceId } from '@/services/deviceId';
+import { getPushToken, type LoginAlert, onLoginAlertTapped } from '@/services/notifications';
+import { dismissLoginAlertNotification } from '@/services/loginAlertNotifier';
 import {
   type AlertHistoryEntry,
   clearAlertHistory,
@@ -77,8 +86,7 @@ export const useLoginAlerts = () => {
       // Seen list first, in the same update: the badge never flashes alerts already seen.
       setViewed(seen);
       setAlerts(found);
-      // The same alerts as Android notifications (each once).
-      void notifyLoginAlerts(userId, found);
+      // No phone notification from here: the server pushes each new login (useLoginAlertPush).
       // Into the history; the ones gone since (that phone logged out) become "ended".
       await recordAlerts(userId, found);
       await endMissingAlerts(
@@ -198,4 +206,67 @@ export const useLoginAlerts = () => {
     clearHistory,
     markViewed,
   };
+};
+
+/**
+ * New-login alerts. While signed in (`enabled`) and allowed to notify (`canNotify`), this phone's
+ * push token is saved for every account on it, so the server can push "New login to your account"
+ * here. A tapped alert is returned in `alert`: the caller asks "Was this you?".
+ */
+export const useLoginAlertPush = (enabled: boolean, canNotify: boolean) => {
+  const { accounts, user, switchAccount } = useAuth();
+  const { setCurrentScreen } = useApp();
+  const [alert, setAlert] = useState<LoginAlert | null>(null);
+  const [securing, setSecuring] = useState(false);
+  const accountIds = accounts.map((account) => account.id).join(',');
+
+  // Again for each new account on this phone (the token is the same; the server keeps one per account).
+  useEffect(() => {
+    if (!enabled || !canNotify || !accountIds) return;
+    let cancelled = false;
+    void (async () => {
+      const token = await getPushToken();
+      if (!token || cancelled) return;
+      await registerPushToken(token, await getDeviceId());
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, canNotify, accountIds]);
+
+  useEffect(() => onLoginAlertTapped(setAlert), []);
+
+  // Only for an account still logged in on this phone.
+  const shown = enabled && alert && accounts.some((account) => account.id === alert.userId) ? alert : null;
+
+  const itWasMe = () => setAlert(null);
+
+  const secure = async () => {
+    if (!shown || securing) return;
+    setSecuring(true);
+    try {
+      // The alert may be for another saved account: that one is made active first.
+      if (user?.id !== shown.userId) await switchAccount(shown.userId);
+      await secureAccount();
+      setAlert(null);
+      showToast('Other devices were logged out. Now change your password.', 'success');
+      setCurrentScreen('ChangePassword');
+    } catch {
+      showToast('Could not secure the account. Check your connection and try again.', 'error');
+    } finally {
+      setSecuring(false);
+    }
+  };
+
+  return { alert: shown, itWasMe, secure, securing };
+};
+
+/** "OnePlus CPH2619 · Android 15 near Mohali, Punjab, India, 2 Dec, 10:42 PM." */
+export const loginAlertMessage = (alert: LoginAlert) => {
+  const when = new Date(alert.at);
+  const time = Number.isNaN(when.getTime())
+    ? ''
+    : `, ${when.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}`;
+  const place = alert.location ? ` near ${alert.location}` : '';
+  return `${alert.deviceName}${place}${time}.\n\nWas this you? If not, every other device will be logged out and you can change your password.`;
 };

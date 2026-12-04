@@ -29,7 +29,8 @@ const STEPS = [
   "After 7 days this can't be undone.",
 ];
 
-// Why the user leaves: one is required before deleting. Kept on this phone only (not sent).
+// Why the user leaves: one is required before deleting. Sent with the delete and saved on the
+// server (account_deletion_feedback), so we learn why people leave.
 const REASONS = [
   "I don't use Suno anymore",
   'My child has outgrown the stories',
@@ -71,8 +72,8 @@ export const DeleteAccountScreen: React.FC = () => {
     setConfirmVisible(false);
     setError(undefined);
     setChecking(true);
-    // canSubmit: a reason is chosen (Other: with its text).
-    deleteAccount(password, reason as string, reason === OTHER ? otherText.trim() : undefined)
+    // canSubmit checked the reason; "Other" sends the user's own words too.
+    deleteAccount(password, reason ?? OTHER, reason === OTHER ? otherText.trim() : undefined)
       .then((deleteAfter) => {
         logoutCurrent(
           deleteAfter

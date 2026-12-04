@@ -5,14 +5,15 @@ import {
   changePasswordRequest,
   deactivateRequest,
   deleteAccountRequest,
+  deleteAvatarRequest,
   loginHistoryRequest,
-  loginLocationRequest,
-  removeAvatarRequest,
-  uploadAvatarRequest,
-  logoutLoginsRequest,
   logoutRequest,
+  meRequest,
+  pushTokenRequest,
   refreshRequest,
+  secureAccountRequest,
   updateProfileRequest,
+  uploadAvatarRequest,
 } from './authApi';
 import { saveTokens, type AuthSession } from '../storage/authVault';
 
@@ -171,8 +172,10 @@ export const updateProfile = async (name: string): Promise<AuthUser> => {
 
 /** Sends `call` with the active account's access token; an expired one is refreshed once and the
  * call sent again. Throws an AuthError (status 0: server not reached). */
-const sendAsActive = async <T,>(call: (token: string) => Promise<T>): Promise<T> => {
-  const userId = activeId;
+const sendAsActive = <T,>(call: (token: string) => Promise<T>): Promise<T> => sendAs(activeId, call);
+
+/** sendAsActive for any saved account `userId`. */
+const sendAs = async <T,>(userId: number | null, call: (token: string) => Promise<T>): Promise<T> => {
   if (userId === null) throw new AuthError('Please log in again', 401);
   const send = async (): Promise<{ value: T } | null> => {
     const token = await getFreshAccessToken(userId);
@@ -196,27 +199,63 @@ const sendAsActive = async <T,>(call: (token: string) => Promise<T>): Promise<T>
 export const deactivateAccount = () => sendAsActive((token) => deactivateRequest(token));
 
 /** My account → Delete account on the server, after checking the password: deleted after 7 days
- * unless the user logs in again. Returns that time (ISO). Throws an AuthError (400: wrong password). */
+ * unless the user logs in again. The reason is saved on the server as feedback. Returns that time
+ * (ISO). Throws an AuthError (400: wrong password). */
 export const deleteAccount = (password: string, reason: string, otherText?: string) =>
   sendAsActive((token) => deleteAccountRequest(token, password, reason, otherText));
+
+/** Sets the active account's profile picture from a JPEG on this phone. Returns the account with
+ * its new picture link. Throws an AuthError (413: too big). */
+export const uploadAvatar = (uri: string, type?: string) =>
+  sendAsActive((token) => uploadAvatarRequest(token, uri, type));
+
+/** Removes the active account's profile picture. */
+export const removeAvatar = () => sendAsActive((token) => deleteAvatarRequest(token));
+
+/** Saves this device's push token for every account logged in on it: a new login to any of them
+ * is pushed here. Offline / an ended login: skipped (tried again on the next app start). */
+export const registerPushToken = async (pushToken: string, deviceId: string) => {
+  await Promise.all(
+    [...tokensById.keys()].map((userId) =>
+      sendAs(userId, (token) => pushTokenRequest(token, pushToken, deviceId)).catch(() => undefined),
+    ),
+  );
+};
+
+/** New-login alert → "No, secure my account" for the active account: every other login of it
+ * ends on the server; this phone keeps going with the new tokens. Throws an AuthError. */
+export const secureAccount = async () => {
+  const userId = activeId;
+  const reply = await sendAsActive((token) => secureAccountRequest(token));
+  if (userId !== null) await keepNewTokens(userId, reply.tokens, reply.user);
+};
 
 /** Security → Login activity: the active account's own logins on every phone (the server's list). */
 export const getServerLoginHistory = () => sendAsActive((token) => loginHistoryRequest(token));
 
-/** Logs these logins out (Recent logins → Select → Log out). True when this phone's login was one
- * of them: the caller then logs out here too. */
-export const logoutServerLogins = (loginIds: number[]) =>
-  sendAsActive((token) => logoutLoginsRequest(token, loginIds));
+/** Login activity / new-login alert → log logins out. The server can only end every login except
+ * this phone's, so that is what happens (secureAccount); this phone stays logged in. Returns false:
+ * this phone's login was not logged out. */
+export const logoutServerLogins = async (_loginIds: number[]): Promise<boolean> => {
+  await secureAccount();
+  return false;
+};
 
-/** My account → the active account's profile photo: upload one (a local file) or remove it.
- * Returns the account as the server saved it. */
-export const uploadAvatar = (uri: string, type?: string) =>
-  sendAsActive((token) => uploadAvatarRequest(token, uri, type));
-export const removeAvatar = () => sendAsActive((token) => removeAvatarRequest(token));
-
-/** After login, location allowed: this login's city for Login activity. */
-export const sendLoginLocation = (location: string) =>
-  sendAsActive((token) => loginLocationRequest(token, location));
+/** The account `userId` (any saved one, not only the active) as the server has it now: a fresh
+ * picture link once the saved one ran out. Null offline or when that login has ended. */
+export const fetchUser = async (userId: number): Promise<AuthUser | null> => {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await getFreshAccessToken(userId);
+    if (!token) return null;
+    try {
+      return await meRequest(token);
+    } catch (error) {
+      if (!(error instanceof AuthError && error.status === 401)) return null;
+      if (!(await refreshTokens(userId, token))) return null;
+    }
+  }
+  return null;
+};
 
 /** Cancels a refresh token on the server (log out). Offline it simply runs out there. */
 export const revokeOnServer = (refreshToken: string | undefined) => {

@@ -22,6 +22,7 @@ interface VoiceCardProps {
   voice: Voice;
   isSelected: boolean;
   onSetDefault: (voiceId: string) => void;
+  onUseForStory: (voiceId: string) => void;
   onPreviewVoice: (voice: Voice) => void;
   onDeleteVoice: (voiceId: string) => void;
 }
@@ -125,6 +126,7 @@ export const FamilyVoicesScreen: React.FC = () => {
     deleteVoice,
     narratorPickerStoryId,
     selectNarrator,
+    activeStory,
   } = useApp();
   const { gradients, colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
@@ -160,6 +162,26 @@ export const FamilyVoicesScreen: React.FC = () => {
     if (voiceId === defaultNarratorId) return;
     setDefaultVoice(voiceId);
     showToast(`${voice.name} is now your default narrator`, 'success');
+  };
+
+  const handleUseForStory = (voiceId: string) => {
+    if (!activeStory) {
+      setCurrentScreen('Home');
+      return;
+    }
+    if (activeStory.narratorId === voiceId) {
+      setCurrentScreen('NowPlaying');
+      return;
+    }
+    const voice = voices.find((item) => item.id === voiceId);
+    // One global narrator: switching it restarts the playing story in this voice.
+    selectNarrator(voiceId);
+    showToast(`${voice?.name || 'Narrator'} is narrating this story`);
+    setCurrentScreen('NowPlaying');
+  };
+
+  const handleBack = () => {
+    setCurrentScreen(isPicker && activeStory ? 'NowPlaying' : 'Home');
   };
 
   const handlePreviewVoice = (voice: Voice) => {
@@ -253,7 +275,7 @@ export const FamilyVoicesScreen: React.FC = () => {
           accessibilityLabel="Go back">
           <MaterialIcons name="chevron-left" size={32} color={colors.textDark} />
         </Pressable>
-        <Text style={styles.headerTitle}>Family Voices</Text>
+        <Text style={styles.headerTitle}>{isPicker ? 'Choose narrator' : 'Family Voices'}</Text>
         <Pressable
           style={styles.addButton}
           onPress={() => setCurrentScreen('AddVoice')}
@@ -380,6 +402,7 @@ export const FamilyVoicesScreen: React.FC = () => {
             voice={voice}
             isSelected={voice.id === selectedVoiceId}
             onSetDefault={handleSetDefault}
+            onUseForStory={handleUseForStory}
             onPreviewVoice={handlePreviewVoice}
             onDeleteVoice={handleDeleteVoice}
           />

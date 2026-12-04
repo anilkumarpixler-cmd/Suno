@@ -6,7 +6,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
 import { Header } from '@/components/Common/header';
-import { ActiveDot } from '@/components/Common/ActiveDot';import { BouncingDots } from '@/components/Common/BouncingDots';
+import { ActiveDot } from '@/components/Common/ActiveDot';
+import { BouncingDots } from '@/components/Common/BouncingDots';
 import { StoryCard } from '@/components/Common/Home/StoryCart';
 import { Category, Story } from '@/Types';
 import { STORY_TYPES } from '@/services/storySpeech';
@@ -69,6 +70,9 @@ export const HomeScreen: React.FC = () => {
     deleteStory,
     storiesStatus,
     connection,
+    loadMoreStories,
+    hasMoreStories,
+    loadingMoreStories,
   } = useApp();
   const { user } = useAuth();
   // "Good afternoon, Mangal": the first name only, so it fits on one line in the banner.
@@ -172,6 +176,16 @@ export const HomeScreen: React.FC = () => {
         keyExtractor={(story) => story.id}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomSpace }]}
+        // The next page is asked for only once the list is scrolled near its end.
+        onEndReached={hasMoreStories ? () => void loadMoreStories() : undefined}
+        onEndReachedThreshold={0.3}
+        ListFooterComponent={
+          loadingMoreStories ? (
+            <View style={styles.loadingMore}>
+              <BouncingDots accessibilityLabel="Loading more stories" />
+            </View>
+          ) : null
+        }
         ListHeaderComponent={
           <>
             <LinearGradient colors={gradients.hero} style={styles.heroCard}>
@@ -410,6 +424,7 @@ const makeStyles = (colors: ThemeColors) => ({
     paddingVertical: spacing.xl,
   },
   loading: { flex: 1, alignItems: 'center' as const, justifyContent: 'center' as const },
+  loadingMore: { paddingVertical: spacing.md, alignItems: 'center' as const },
   emptyTitle: {
     ...theme.typography.section,
     color: colors.textDark,

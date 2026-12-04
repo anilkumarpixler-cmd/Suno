@@ -27,7 +27,7 @@ import { isSleepTime, loadSleepMode } from '../services/sleepMode';
 import { estimateDuration, languageToLocale, speechParts } from '../services/storySpeech';
 import {
   cancelStoryPlay,
-  fetchStories,
+  fetchStoriesPage,
   fetchVoices,
   pauseStoryStream,
   readStory,
@@ -574,7 +574,8 @@ const openSession = async (): Promise<Session | null> => {
     setVoiceOwner(userId);
     const [widget, serverStories, deletedIds, changes, voices, narratorId, speedValue, theme] = await Promise.all([
       readWidgetData(),
-      fetchStories(),
+      // The first page only (like Home before scrolling): no request for every page.
+      fetchStoriesPage(0).then((page) => page.stories),
       getDeletedStoryIds().catch((): string[] => []),
       getStoryChanges().catch(() => ({}) as Awaited<ReturnType<typeof getStoryChanges>>),
       fetchVoices().catch((): Voice[] => []),

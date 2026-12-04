@@ -11,8 +11,9 @@ import { SleepModeSettings } from '../services/sleepMode';
 import {
   createStoryOnServer,
   deleteVoiceOnServer,
-  fetchStories,
+  fetchStoriesPage,
   fetchVoices,
+  STORY_PAGE_SIZE,
   setDefaultVoiceOnServer,
   uploadVoice,
 } from '../services/sunoApi';
@@ -23,6 +24,7 @@ import {
   markStoryDeleted,
   updateStory,
 } from '../storage';
+import { deleteStoryAudio } from '../storage/storyAudio';
 import { addRecentPlay } from '../storage/recentPlays';
 
 type AppContextType = {
@@ -36,8 +38,14 @@ type AppContextType = {
   refreshVoices: () => Promise<void>;
   /** Story list from the server: still loading, loaded, or the server couldn't be reached. */
   storiesStatus: VoicesStatus;
-  /** Loads the server's stories again. */
+  /** Loads the first page of the server's stories again (pages scrolled to stay). */
   refreshStories: () => Promise<void>;
+  /** Loads the next page: call when the list is scrolled to its end. */
+  loadMoreStories: () => Promise<void>;
+  /** The last page was full, so the server may have more stories. */
+  hasMoreStories: boolean;
+  /** The next page is being loaded. */
+  loadingMoreStories: boolean;
   stories: Story[];
   activeStory: Story | null;
   lastPlayedStoryId: string | null;
@@ -458,6 +466,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     touchedFieldsRef.current.clear();
     store.dispatch(resetProgress());
     setStories([]);
+    storiesOffsetRef.current = 0;
+    setHasMoreStories(false);
+    loadingMoreStoriesRef.current = false;
+    setLoadingMoreStories(false);
     setStoriesStatus('loading');
     setLastPlayedStoryId(null);
     adoptNarratorForRef.current = userId;
@@ -476,6 +488,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Bumped only on an account change (like voicesOwnerRef): a refresh from before it no longer
   // owns refreshingStoriesRef, and does nothing when it ends.
   const storiesOwnerRef = useRef(0);
+  // The list comes in pages (STORY_PAGE_SIZE): the server rows loaded so far (where the next page
+  // starts), whether the last page was full (more may follow), and a page being loaded now.
+  const storiesOffsetRef = useRef(0);
+  const [hasMoreStories, setHasMoreStories] = useState(false);
+  const loadingMoreStoriesRef = useRef(false);
+  const [loadingMoreStories, setLoadingMoreStories] = useState(false);
+
+  /** A server page and this phone's own state for it (deleted ids, saved changes). */
+  const fetchPageWithLocalState = (offset: number) =>
+    Promise.all([fetchStoriesPage(offset), getDeletedStoryIds(), getStoryChanges()]);
+
+  /** The page as the app shows it: deleted ones left out, this phone's changes on top. Run inside
+   * setStories, so the edits made in memory are the newest. */
+  const showPage = (
+    [page, deletedIds, changes]: Awaited<ReturnType<typeof fetchPageWithLocalState>>,
+    currentStories: Story[],
+  ) => {
+    const deleted = new Set(deletedIds);
+    const liveStories = new Map(currentStories.map((story) => [story.id, story]));
+    return page.stories
+      .filter((story) => !deleted.has(story.id))
+      .map((story) => ({
+        ...story,
+        ...withoutProgress(changes[story.id]),
+        ...localEdits(liveStories.get(story.id)),
+        id: story.id,
+      }));
+  };
+
+  /** The first page again (start, foreground, back online): the pages scrolled to stay. */
   const refreshStories = async () => {
     // Signed out: nothing is shown, so the list is not asked for (it loads right after login).
     if (refreshingStoriesRef.current || userIdRef.current === null) return;
@@ -485,11 +527,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const startVersion = storiesVersionRef.current;
     let stale = false;
     try {
-      const [serverStories, deletedIds, changes] = await Promise.all([
-        fetchStories(),
-        getDeletedStoryIds(),
-        getStoryChanges(),
-      ]);
+      const loaded = await fetchPageWithLocalState(0);
+      const [page] = loaded;
       // Reached: "Back online" at once, not after the reconnect loader below.
       markReached();
       if (wasOffline) {
@@ -501,19 +540,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         stale = true;
         return;
       }
-      const deleted = new Set(deletedIds);
-      // Only the server's list, in its order: stories saved on this device are not shown.
+      // Only the server's list, in its order: stories saved on this device are not shown. The
+      // first page is new; the pages loaded by scrolling stay after it (one copy of each story).
       setStories((currentStories) => {
-        const liveStories = new Map(currentStories.map((story) => [story.id, story]));
-        return serverStories
-          .filter((story) => !deleted.has(story.id))
-          .map((story) => ({
-            ...story,
-            ...withoutProgress(changes[story.id]),
-            ...localEdits(liveStories.get(story.id)),
-            id: story.id,
-          }));
+        const firstPage = showPage(loaded, currentStories);
+        const onFirstPage = new Set(firstPage.map((story) => story.id));
+        return [...firstPage, ...currentStories.filter((story) => !onFirstPage.has(story.id))];
       });
+      // Only the first page so far: its end says whether there is more. Past it, the pages
+      // scrolled to already know (a new story at the top only repeats one, which is dropped).
+      if (storiesOffsetRef.current <= STORY_PAGE_SIZE) {
+        storiesOffsetRef.current = page.count;
+        setHasMoreStories(page.hasMore);
+      }
       setStoriesStatus('ready');
       markReached();
     } catch {
@@ -531,6 +570,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshingStoriesRef.current = false;
         // Stale after a delete / create: nobody else asked again, so this one does.
         if (stale) void refreshStories();
+      }
+    }
+  };
+
+  /** The next page, asked for only when the list is scrolled to its end. */
+  const loadMoreStories = async () => {
+    if (
+      !hasMoreStories ||
+      loadingMoreStoriesRef.current ||
+      refreshingStoriesRef.current ||
+      storiesStatusRef.current !== 'ready' ||
+      userIdRef.current === null
+    ) {
+      return;
+    }
+    loadingMoreStoriesRef.current = true;
+    setLoadingMoreStories(true);
+    const owner = storiesOwnerRef.current;
+    const offset = storiesOffsetRef.current;
+    try {
+      const loaded = await fetchPageWithLocalState(offset);
+      const [page] = loaded;
+      // Another account signed in meanwhile: this page is not its.
+      if (owner !== storiesOwnerRef.current) return;
+      storiesOffsetRef.current = offset + page.count;
+      setHasMoreStories(page.hasMore);
+      setStories((currentStories) => {
+        const shown = new Set(currentStories.map((story) => story.id));
+        const nextPage = showPage(loaded, currentStories);
+        return [...currentStories, ...nextPage.filter((story) => !shown.has(story.id))];
+      });
+    } catch {
+      // Kept as it is: scrolling to the end again asks for this page again.
+    } finally {
+      if (owner === storiesOwnerRef.current) {
+        loadingMoreStoriesRef.current = false;
+        setLoadingMoreStories(false);
       }
     }
   };
@@ -731,6 +807,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStories((prev) => prev.filter((item) => item.id !== storyId));
     setLastPlayedStoryId((id) => (id === storyId ? null : id));
     void markStoryDeleted(storyId);
+    void deleteStoryAudio(storyId);
   };
 
   const createNewStory = async (input: CreateStoryInput) => {
@@ -790,6 +867,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshVoices,
         storiesStatus,
         refreshStories,
+        loadMoreStories,
+        hasMoreStories,
+        loadingMoreStories,
         stories,
         activeStory,
         lastPlayedStoryId,

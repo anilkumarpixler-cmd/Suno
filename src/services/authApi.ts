@@ -1,21 +1,29 @@
-import { Platform } from 'react-native';
-import { FileSystemUploadType, uploadAsync } from 'expo-file-system/legacy';
+import { File } from 'expo-file-system';
 import { API_BASE_URL } from './apiConfig';
-import { getDeviceId } from './deviceId';
-import { deviceName, deviceType, type DeviceType } from './deviceInfo';
+import { getDeviceFields, type DeviceType } from './deviceInfo';
+import { locationField } from './loginLocation';
 
+/** `avatarUrl`: a signed link to the profile picture (works 1 hour), null without one. Accounts
+ * saved before pictures existed have none (undefined). `avatarPath` holds the same link (older
+ * screens read that name). */
 export type AuthUser = {
   id: number;
   name: string;
   email: string;
-  /** The profile photo's path on the server ("/auth/avatars/<key>"); none: the first letter.
-   * Kept as a path, so a new server address (tunnel) still finds it: see `avatarUri`. */
+  avatarUrl?: string | null;
   avatarPath?: string | null;
 };
+type UserData = { id: number; name: string; email: string; avatar_url?: string | null };
 
-/** The full address of a user's profile photo, or null (show the first letter). */
-export const avatarUri = (user: { avatarPath?: string | null } | null | undefined): string | null =>
-  user?.avatarPath ? `${API_BASE_URL}${user.avatarPath}` : null;
+/** The full address of a user's profile photo, or null (show the first letter). The server sends
+ * a full signed link; a bare path ("/auth/…") gets the server address in front. */
+export const avatarUri = (
+  user: { avatarUrl?: string | null; avatarPath?: string | null } | null | undefined,
+): string | null => {
+  const link = user?.avatarUrl || user?.avatarPath || null;
+  if (!link) return null;
+  return /^https?:\/\//.test(link) ? link : `${API_BASE_URL}${link}`;
+};
 export type AuthTokens = { accessToken: string; refreshToken: string };
 /** Login only: this login ended a Deactivate ("reactivated") or a "Delete in 7 days". */
 export type AccountRestored = 'reactivated' | 'deletion_cancelled';
@@ -65,7 +73,10 @@ const request = async (path: string, init: RequestInit) => {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, init);
-  } catch {
+  } catch (error) {
+    // The user sees "Server not connected"; the real cause (offline, or a request the phone
+    // couldn't even build) is logged while developing.
+    if (__DEV__) console.warn(`[auth] ${path} failed before reaching the server:`, error);
     throw new AuthError(SERVER_NOT_CONNECTED, 0);
   }
   if (!response.ok) {
@@ -82,30 +93,18 @@ const postJson = (path: string, body: object, headers: Record<string, string> = 
     body: JSON.stringify(body),
   });
 
-/** Sent with each login / signup: Security → Login activity shows which phone it was, and the
- * device id lets the server tell a new device (new-login alert) from this one logging in again. In
- * headers, so an older server simply ignores them; URL-encoded, as header values must be plain
- * ASCII (the name has "·"). */
-const deviceHeaders = async () => ({
-  'X-Device-Id': await getDeviceId(),
-  'X-Device-Name': encodeURIComponent(deviceName()),
-  'X-Device-Platform': Platform.OS,
-  'X-Device-Type': deviceType(),
-});
-
-type ServerUser = { id: number; name: string; email: string; avatar_url?: string | null };
-
-const toUser = (data: ServerUser): AuthUser => ({
+const toUser = (data: UserData): AuthUser => ({
   id: data.id,
   name: data.name,
   email: data.email,
-  avatarPath: data.avatar_url || null,
+  avatarUrl: data.avatar_url ?? null,
+  avatarPath: data.avatar_url ?? null,
 });
 
 const toReply = (data: {
   access_token: string;
   refresh_token: string;
-  user: ServerUser;
+  user: UserData;
   account_restored?: AccountRestored | null;
 }): AuthReply => ({
   tokens: { accessToken: data.access_token, refreshToken: data.refresh_token },
@@ -113,25 +112,65 @@ const toReply = (data: {
   restored: data.account_restored ?? null,
 });
 
-/** Creates the account; the server signs it in straight away. */
+/** Creates the account; the server signs it in straight away. This device is sent with it (the
+ * server's login activity). */
 export const signupRequest = async (name: string, email: string, password: string) =>
-  toReply(await postJson('/auth/signup', { name, email, password }, await deviceHeaders()));
+  toReply(
+    await postJson('/auth/signup', {
+      name,
+      email,
+      password,
+      ...(await getDeviceFields()),
+      ...(await locationField(true)),
+    }),
+  );
 
 /** A deactivated account, or one waiting to be deleted, answers status 409 (password was right;
  * `info.code` "deactivated" / "deletion_pending"). Sent again with `reactivate` once the user
- * agrees, it is reactivated (or its delete cancelled) and logged in. */
+ * agrees, it is reactivated (or its delete cancelled) and logged in. A login from a device the
+ * account never used makes the server alert the account (email, and a push to its other phones). */
 export const loginRequest = async (email: string, password: string, reactivate = false) =>
   toReply(
-    await postJson(
-      '/auth/login',
-      reactivate ? { email, password, reactivate } : { email, password },
-      await deviceHeaders(),
-    ),
+    await postJson('/auth/login', {
+      email,
+      password,
+      ...(reactivate ? { reactivate } : {}),
+      ...(await getDeviceFields()),
+      ...(await locationField(true)),
+    }),
   );
 
-/** New tokens for an expired access token. The refresh token sent works only once. */
+/** New tokens for an expired access token. The refresh token sent works only once. The device is
+ * sent too: a login from before login activity gets its row on the server then. */
 export const refreshRequest = async (refreshToken: string) =>
-  toReply(await postJson('/auth/refresh', { refresh_token: refreshToken }));
+  toReply(
+    await postJson('/auth/refresh', {
+      refresh_token: refreshToken,
+      ...(await getDeviceFields()),
+      // Never shows the permission popup: only sent when location was allowed earlier.
+      ...(await locationField(false)),
+    }),
+  );
+
+/** Saves this device's Expo push token for the account `accessToken` belongs to: where its
+ * new-login alerts go. Not an Expo token: status 400. */
+export const pushTokenRequest = async (accessToken: string, token: string, deviceId: string) => {
+  await request('/auth/push-token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ token, device_id: deviceId }),
+  });
+};
+
+/** New-login alert → "No, secure my account": the server ends every other login of the account
+ * and answers with new tokens for this one. */
+export const secureAccountRequest = async (accessToken: string) =>
+  toReply(
+    await request('/auth/secure-account', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }),
+  );
 
 /** Cancels the refresh token on the server (log out). */
 export const logoutRequest = async (refreshToken: string) => {
@@ -192,8 +231,8 @@ export const deactivateRequest = async (accessToken: string) => {
 };
 
 /** My account → Delete account: deleted permanently after 7 days unless the user logs in again.
- * `reason` (and `otherText` for "Other") is saved as the user's feedback. Returns that time (ISO).
- * Wrong password: status 400. */
+ * `reason` (and `otherText` for "Other") is saved on the server as feedback.
+ * Returns that time (ISO). Wrong password: status 400. */
 export const deleteAccountRequest = async (
   accessToken: string,
   password: string,
@@ -208,14 +247,40 @@ export const deleteAccountRequest = async (
   return (data?.delete_after as string | null | undefined) ?? null;
 };
 
+/** Sets or replaces the profile picture with the photo at `uri` (on this phone). Returns the
+ * account with its new `avatarUrl`. Too big: status 413; not a picture: 400 / 415. */
+export const uploadAvatarRequest = async (accessToken: string, uri: string, _type = 'image/jpeg'): Promise<AuthUser> => {
+  const form = new FormData();
+  // A File, not React Native's { uri, name, type }: Expo's fetch (the global fetch in Expo 57) can't
+  // send that shape and throws before the request leaves the phone. File gives it the bytes, the
+  // file name and the type.
+  form.append('file', new File(uri));
+  return toUser(
+    await request('/auth/me/avatar', {
+      method: 'POST',
+      // No Content-Type: fetch adds multipart/form-data with its boundary.
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: form,
+    }),
+  );
+};
+
+/** Removes the profile picture (no picture: still fine). */
+export const deleteAvatarRequest = async (accessToken: string) => {
+  await request('/auth/me/avatar', {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+};
+
 /** One of the user's own logins, from the server (Security → Login activity). */
 export type ServerLogin = {
   id: number;
   deviceName: string;
   platform: string | null;
-  /** Phone, tablet or computer; null for older logins. */
+  /** Phone, tablet or computer; the server doesn't keep it, so null. */
   deviceType: DeviceType | null;
-  /** The city ("Ludhiana, Punjab") when that phone allowed location; null otherwise. */
+  /** The city ("Ludhiana, Punjab"), from the phone or the login's IP; null if unknown. */
   location: string | null;
   /** ms since epoch. */
   loggedInAt: number;
@@ -226,125 +291,36 @@ export type ServerLogin = {
   current: boolean;
 };
 
-/** The signed-in user's own logins on every phone, newest first. */
+/** The signed-in user's own latest logins on every phone, newest first (GET /auth/login-activity). */
 export const loginHistoryRequest = async (accessToken: string): Promise<ServerLogin[]> => {
-  const data = await request('/auth/login-history', {
+  const data = await request('/auth/login-activity', {
     method: 'GET',
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   const time = (value: unknown) => (typeof value === 'string' ? new Date(value).getTime() : null);
-  return (data?.logins ?? []).map(
-    (item: {
-      id: number;
-      device_name: string;
-      platform?: string | null;
-      device_type?: string | null;
-      location?: string | null;
-      logged_in_at: string;
-      logged_out_at?: string | null;
-      active?: boolean;
-      current?: boolean;
-    }) => ({
-      id: item.id,
-      deviceName: item.device_name,
-      platform: item.platform ?? null,
-      deviceType:
-        item.device_type === 'phone' || item.device_type === 'tablet' || item.device_type === 'computer'
-          ? item.device_type
-          : null,
-      location: item.location || null,
-      loggedInAt: time(item.logged_in_at) ?? 0,
-      loggedOutAt: time(item.logged_out_at),
-      active: Boolean(item.active),
-      current: Boolean(item.current),
-    }),
-  );
+  const rows: {
+    id: number;
+    device_name: string;
+    platform?: string | null;
+    location?: string | null;
+    logged_in_at: string;
+    logged_out_at?: string | null;
+    current?: boolean;
+  }[] = Array.isArray(data) ? data : [];
+  return rows.map((item) => ({
+    id: item.id,
+    deviceName: item.device_name,
+    platform: item.platform ?? null,
+    deviceType: null,
+    location: item.location || null,
+    loggedInAt: time(item.logged_in_at) ?? 0,
+    loggedOutAt: time(item.logged_out_at),
+    active: !item.logged_out_at,
+    current: Boolean(item.current),
+  }));
 };
 
-/** Logs these logins of the signed-in user out, on whatever phone they are; true when this phone's
- * login was one of them. */
-export const logoutLoginsRequest = async (accessToken: string, loginIds: number[]): Promise<boolean> => {
-  const data = await request('/auth/login-history/logout', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify({ login_ids: loginIds }),
-  });
-  return Boolean(data?.logged_out_current);
-};
-
-/** After login, location allowed: the city goes on this phone's own login (text only). */
-export const loginLocationRequest = async (accessToken: string, location: string): Promise<void> => {
-  await request('/auth/login-location', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify({ location }),
-  });
-};
-
-/** My account → Take a Photo / Choose from Gallery: uploads the photo (a local file `uri`) as the
- * account's profile photo. Returns the account with its new photo. */
-export const uploadAvatarRequest = async (accessToken: string, uri: string, type = 'image/jpeg'): Promise<AuthUser> => {
-  const name = type === 'image/png' ? 'avatar.png' : type === 'image/webp' ? 'avatar.webp' : 'avatar.jpg';
-
-  // Web: the picked photo is a blob / data URL; a real Blob in a FormData works with fetch.
-  if (Platform.OS === 'web') {
-    const blob = await (await fetch(uri)).blob();
-    const form = new FormData();
-    form.append('file', blob, name);
-    return toUser(
-      await request('/auth/me/avatar', {
-        method: 'PUT',
-        headers: { Authorization: `Bearer ${accessToken}` },
-        body: form,
-      }),
-    );
-  }
-
-  // Phone: the app's fetch is expo/fetch (Expo SDK 57), which can't send React Native's
-  // { uri, name, type } file parts: it threw before sending, and that looked like "No internet".
-  // expo-file-system's native uploader reads the file and sends it as multipart itself.
-  let result: Awaited<ReturnType<typeof uploadAsync>>;
-  try {
-    result = await uploadAsync(`${API_BASE_URL}/auth/me/avatar`, uri, {
-      httpMethod: 'PUT',
-      uploadType: FileSystemUploadType.MULTIPART,
-      fieldName: 'file',
-      mimeType: type,
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-  } catch {
-    // Not sent at all: offline, or the server isn't there.
-    throw new AuthError(SERVER_NOT_CONNECTED, 0);
-  }
-  let data: { detail?: unknown } & Partial<ServerUser> = {};
-  try {
-    data = JSON.parse(result.body);
-  } catch {
-    // Not JSON (a tunnel's error page): handled by the status below.
-  }
-  if (result.status < 200 || result.status >= 300) {
-    // The server's reason ("This file is not a photo"…); a 401 lets sendAsActive refresh and retry.
-    const message =
-      typeof data.detail === 'string'
-        ? data.detail
-        : result.status >= 500
-          ? 'Something went wrong. Please try again.'
-          : SERVER_NOT_CONNECTED;
-    throw new AuthError(message, result.status);
-  }
-  return toUser(data as ServerUser);
-};
-
-/** My account → Remove image: back to the first letter. */
-export const removeAvatarRequest = async (accessToken: string): Promise<AuthUser> =>
-  toUser(
-    await request('/auth/me/avatar', {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${accessToken}` },
-    }),
-  );
-
-/** The signed-in user's name and email. */
+/** The signed-in user's name, email and picture link. */
 export const meRequest = async (accessToken: string): Promise<AuthUser> =>
   toUser(
     await request('/auth/me', {

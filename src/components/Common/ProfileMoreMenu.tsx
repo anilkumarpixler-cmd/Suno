@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { theme, ThemeColors } from '../../Theme/Index';
 import { useAppTheme, useThemedStyles } from '../../Theme/ThemeProvider';
+import type { AuthUser } from '../../services/authApi';
 import { DraggableSheet } from './DraggableSheet';
 import { UserAvatar } from './UserAvatar';
 

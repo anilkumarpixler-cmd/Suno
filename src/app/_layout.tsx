@@ -10,9 +10,6 @@ import { Provider as ReduxProvider } from 'react-redux';
 import { store } from '@/store';
 import { AppProvider, useApp } from '@/Context/AppContext';
 import { AuthProvider, useAuth } from '@/Context/AuthContext';
-import { listenLoginAlertTaps, registerLoginAlertsTask } from '@/services/loginAlertNotifier';
-import { askLocationAfterLogin } from '@/services/loginLocation';
-import { requestAlertHighlight } from '@/services/alertHighlight';
 import { WelcomeSplash } from '@/components/Auth/WelcomeSplash';
 import { BottomNavigation, bottomNavigationHeight } from '@/components/Common/BottomNavigation';
 import { MiniPlayerBar } from '@/components/Common/MiniPlayerBar';
@@ -23,6 +20,7 @@ import { useAndroidBack } from '@/hooks/useAndroidBack';
 import { BOTTOM_GAP, ContentBottomSpaceContext } from '@/hooks/useContentBottomSpace';
 import { usePlayerWidget } from '@/hooks/usePlayerWidget';
 import { useNotificationPermission } from '@/hooks/useNotificationPermission';
+import { loginAlertMessage, useLoginAlertPush } from '@/hooks/useLoginAlerts';
 import { ConfirmModal } from '@/modal/confirmModal';
 import { RootScreen } from '@/Types';
 
@@ -46,49 +44,38 @@ function AppNavigator() {
   const pathname = usePathname();
   const { currentScreen, setCurrentScreen, narratorPickerStoryId, sleepTimerReturn } = useApp();
   const { status, welcomeName, clearWelcome, addingAccount, cancelAddAccount } = useAuth();
-  const onAuthPage = authRoutes.includes(pathname) || passwordResetRoutes.includes(pathname);
+  const onAuthPage = authRoutes.includes(pathname);
+  const onPasswordReset = passwordResetRoutes.includes(pathname);
   // Signed in on Login / Signup: only while another account is being added from Profile.
   const signedInOnAuthPage =
     status === 'signedIn' && authRoutes.includes(pathname) && !addingAccount;
   // On the wrong side of sign-in for a moment: the app starts on Home, and the move to Login (or to
   // Home after logging in) happens after the first frame.
-  const redirecting = (status === 'signedOut' && !onAuthPage) || signedInOnAuthPage;
+  const redirecting = (status === 'signedOut' && !onAuthPage && !onPasswordReset) || signedInOnAuthPage;
 
-  // Signed out: only Login / Signup. Signed in: never left on them (unless adding an account).
+  // Signed out: only Login / Signup / Forgot password. Signed in: never left on Login / Signup
+  // (unless adding an account).
   useEffect(() => {
-    if (status === 'signedOut' && !onAuthPage) setCurrentScreen('Login');
+    if (status === 'signedOut' && !onAuthPage && !onPasswordReset) setCurrentScreen('Login');
     if (signedInOnAuthPage) setCurrentScreen('Home');
-  }, [status, onAuthPage, signedInOnAuthPage]);
+  }, [status, onAuthPage, onPasswordReset, signedInOnAuthPage]);
 
   // Leaving Login / Signup without logging in (Back to profile, hardware Back) ends adding an
-  // account; the current one stays as it was.
-  const wasOnAuthPageRef = useRef(onAuthPage);
+  // account; the current one stays as it was. Forgot password opened from that Login is still
+  // part of adding it.
+  const inAuthFlow = onAuthPage || onPasswordReset;
+  const wasInAuthFlowRef = useRef(inAuthFlow);
   useEffect(() => {
-    if (addingAccount && wasOnAuthPageRef.current && !onAuthPage) cancelAddAccount();
-    wasOnAuthPageRef.current = onAuthPage;
-  }, [onAuthPage, addingAccount]);
+    if (addingAccount && wasInAuthFlowRef.current && !inAuthFlow) cancelAddAccount();
+    wasInAuthFlowRef.current = inAuthFlow;
+  }, [inAuthFlow, addingAccount]);
   const { scheme, colors } = useAppTheme();
   // Asked after login (on Home), never over the Login / Signup pages or the welcome splash.
-  const signedInView = status === 'signedIn' && !redirecting && !welcomeName && !onAuthPage;
+  const signedInView = status === 'signedIn' && !redirecting && !welcomeName && !inAuthFlow;
   const notification = useNotificationPermission(signedInView);
-  // Right after a login: Android's location question (Allow / Deny) for Login activity's city,
-  // once the notification question is over (never two dialogs at once) and its Settings pop-up
-  // isn't up.
-  useEffect(() => {
-    if (signedInView && notification.settled && !notification.prompt) void askLocationAfterLogin();
-  }, [signedInView, notification.settled, notification.prompt]);
-  // Login alerts as Android notifications: Android checks about every 15 minutes, also with Suno
-  // closed; a tap on one opens Notifications.
-  const signedIn = status === 'signedIn';
-  useEffect(() => {
-    if (!signedIn) return;
-    void registerLoginAlertsTask();
-    // The tapped login is highlighted on Notifications (phone name, time and city).
-    return listenLoginAlertTaps((loginId) => {
-      if (loginId !== null) requestAlertHighlight(loginId);
-      setCurrentScreen('Notifications');
-    });
-  }, [signedIn]);
+  // "New login to your account" pushes from the server: this phone's push token is saved, a tapped
+  // one asks below. In-app, Home → 🔔 / Notifications list the same logins (useLoginAlerts).
+  const loginPush = useLoginAlertPush(status === 'signedIn', notification.granted);
   useAndroidBack(
     currentScreen,
     setCurrentScreen,
@@ -234,6 +221,16 @@ function AppNavigator() {
         confirmVariant="primary"
         onCancel={notification.dismiss}
         onConfirm={notification.openSettings}
+      />
+      {/* A tapped "New login" push: Yes closes it; No logs out every other device, then Change password. */}
+      <ConfirmModal
+        visible={signedInView && loginPush.alert !== null}
+        title="New login to your account"
+        message={loginPush.alert ? loginAlertMessage(loginPush.alert) : ''}
+        cancelLabel="Yes, it was me"
+        confirmLabel={loginPush.securing ? 'Securing…' : 'No, secure account'}
+        onCancel={loginPush.itWasMe}
+        onConfirm={() => void loginPush.secure()}
       />
     </>
   );

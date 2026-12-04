@@ -14,7 +14,6 @@ import { ConfirmModal } from '@/modal/confirmModal';
 import { AuthError, type ServerLogin } from '@/services/authApi';
 import { getServerLoginHistory, logoutServerLogins } from '@/services/authSession';
 import { deviceName, deviceType, deviceTypeOf, type DeviceType } from '@/services/deviceInfo';
-import { onLoginLocationSent } from '@/services/loginLocation';
 import { getLoginHistory, removeLogins, type LoginHistoryEntry } from '@/storage/loginHistory';
 import { useFocusEffect } from 'expo-router';
 import { theme, ThemeColors } from '@/Theme/Index';
@@ -157,9 +156,6 @@ export const LoginActivityScreen: React.FC = () => {
       loadHistory();
     }, [loadHistory]),
   );
-
-  // The city of this login reached the server while the page is open: show it.
-  useEffect(() => onLoginLocationSent(loadHistory), [loadHistory]);
 
   // Every login known to the server can be picked: active ones are logged out and removed,
   // logged-out ones just removed from the history (offline: none, that needs the server).

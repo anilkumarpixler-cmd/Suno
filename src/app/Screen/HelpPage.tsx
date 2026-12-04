@@ -23,11 +23,13 @@ import { theme, ThemeColors } from '@/Theme/Index';
 import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
 import { SupportSheet, SupportSheetModal } from '@/modal/supportSheetModal';
 import { normalize } from '@/storage/searchHistory';
+import { isServerNotConnected, sendSupportRequest, SupportRequestType } from '@/services/sunoApi';
 import { DetailRow } from './AccountPage';
 import { SectionTitle } from './ProfilePage';
 
 type SupportItem = {
-  id: string;
+  /** Also the message's type on the server (POST /v1/support). */
+  id: SupportRequestType;
   title: string;
   subtitle: string;
   icon: keyof typeof MaterialIcons.glyphMap;
@@ -88,7 +90,7 @@ const SUPPORT_ITEMS: SupportItem[] = [
     },
   },
   {
-    id: 'rate',
+    id: 'rating',
     title: 'Rate App',
     subtitle: 'Rate Suno',
     icon: 'star-outline',
@@ -116,7 +118,7 @@ const SUPPORT_ITEMS: SupportItem[] = [
     },
   },
   {
-    id: 'story',
+    id: 'story_request',
     title: 'Request a Story',
     subtitle: "A story you'd like in Suno",
     icon: 'auto-stories',
@@ -451,23 +453,50 @@ export const HelpScreen: React.FC = () => {
     setSheetVisible(true);
   };
 
-  // Send in a sheet: the email gets each filled-in field under its label (Rate App: the stars first).
+  // Send in a sheet: saved on the server (the team reads it there; problems and contact requests
+  // are also emailed to the team). Server not reached: the phone's email app instead, so the
+  // message is never lost.
   const sendSheet = (values: Record<string, string>, stars: number) => {
     if (!sheetItem) return;
     setSheetVisible(false);
+    const item = sheetItem;
+    const fields: Record<string, string> = {};
+    for (const field of item.sheet.fields) {
+      const value = values[field.key]?.trim();
+      if (value) fields[field.key] = value;
+    }
+    sendSupportRequest({
+      type: item.id,
+      fields,
+      rating: item.sheet.rating ? stars : undefined,
+      appVersion: APP_VERSION,
+      platform: Platform.OS,
+      osVersion: String(Platform.Version),
+      theme: item.id === 'problem' ? scheme : undefined,
+    })
+      .then((id) => showToast(`Thanks! We got it (#${id}).`, 'success'))
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : '';
+        if (isServerNotConnected(message)) sendByEmail(item, values, stars);
+        else showToast(message || 'Could not send. Please try again.', 'error');
+      });
+  };
+
+  // The email fallback: each filled-in field under its label (Rate App: the stars first).
+  const sendByEmail = (item: SupportItem, values: Record<string, string>, stars: number) => {
     const lines: string[] = [];
-    if (sheetItem.sheet.rating) {
+    if (item.sheet.rating) {
       lines.push(`Rating: ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}  (${stars}/5)`, '');
     }
-    for (const field of sheetItem.sheet.fields) {
+    for (const field of item.sheet.fields) {
       const value = values[field.key];
       if (!value) continue;
       // A pick fits on one line ("What's it about? Playing stories").
       if (field.choices) lines.push(`${field.label} ${value}`, '');
       else lines.push(`${field.label}:`, value, '');
     }
-    const subject = sheetItem.sheet.rating ? `Rating: ${stars}/5` : sheetItem.title;
-    void openEmail(subject, lines, sheetItem.id === 'problem');
+    const subject = item.sheet.rating ? `Rating: ${stars}/5` : item.title;
+    void openEmail(subject, lines, item.id === 'problem');
   };
 
   const contactItem = SUPPORT_ITEMS.find((item) => item.id === 'contact');

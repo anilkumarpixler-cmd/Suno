@@ -19,6 +19,9 @@ export type NotificationPrompt = 'settings' | null;
  */
 export const useNotificationPermission = (enabled: boolean) => {
   const [prompt, setPrompt] = useState<NotificationPrompt>(null);
+  // True once notifications may show (Android 13+: after the user allowed them). iOS asks in
+  // notifications.ts getPushToken, so it counts as true here.
+  const [granted, setGranted] = useState(!needsRuntimePermission());
   // The notification step is over (asked, answered or not needed): the next system dialog
   // (location after a login) may come now, never on top of this one.
   const [settled, setSettled] = useState(false);
@@ -38,12 +41,16 @@ export const useNotificationPermission = (enabled: boolean) => {
 
     const run = async () => {
       try {
-        if (await PermissionsAndroid.check(permission)) return;
+        if (await PermissionsAndroid.check(permission)) {
+          if (mountedRef.current) setGranted(true);
+          return;
+        }
         // Known permanent deny (Settings pop-up already shown): don't ask again on every launch.
         if (await AsyncStorage.getItem(SETTINGS_PROMPTED_KEY)) return;
 
         // No rationale argument: no extra dialog before Android's own.
         const result = await PermissionsAndroid.request(permission);
+        if (mountedRef.current && result === PermissionsAndroid.RESULTS.GRANTED) setGranted(true);
         if (!mountedRef.current || result !== PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) return;
 
         // Permanently denied: the system dialog won't show again, so point to Settings (once).
@@ -69,5 +76,5 @@ export const useNotificationPermission = (enabled: boolean) => {
 
   const dismiss = () => setPrompt(null);
 
-  return { prompt, openSettings, dismiss, settled };
+  return { prompt, openSettings, dismiss, granted, settled };
 };

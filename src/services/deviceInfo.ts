@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
+import { getDeviceId } from './deviceId';
 
 /** What kind of device a login was on (Security → Login activity shows its icon). */
 export type DeviceType = 'phone' | 'tablet' | 'computer';
@@ -91,4 +92,25 @@ export const deviceTypeOf = (type: DeviceType | null, name: string): DeviceType 
   if (/ipad|tablet/i.test(name)) return 'tablet';
   if (/web browser| on (windows|macos|linux|chromebook)/i.test(name)) return 'computer';
   return 'phone';
+};
+
+/** What a login / signup / refresh sends about this phone (the server keeps it in login activity
+ * and names it in a new-login alert). */
+export type DeviceFields = {
+  device_id: string;
+  device_name: string;
+  platform: string;
+  device_type: DeviceType;
+};
+
+let cached: Promise<DeviceFields> | null = null;
+
+export const getDeviceFields = () => {
+  cached ??= (async () => ({
+    device_id: await getDeviceId(),
+    device_name: deviceName().slice(0, 100),
+    platform: Platform.OS,
+    device_type: deviceType(),
+  }))();
+  return cached;
 };

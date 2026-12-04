@@ -18,10 +18,20 @@ import {
   prefetchStory,
   readStory,
   resumeStoryStream,
+  saveStoryProgress,
   VOICE_NOT_RESPONDING,
   waitStoryAudio,
 } from '../services/sunoApi';
 import { showToast } from '../components/Common/Toast';
+import {
+  dropStoryAudio,
+  getLocalStory,
+  hasLocalStory,
+  logStoryPlay,
+  saveStoryAudio,
+  setPlayingStoryAudio,
+  storyAudioKey,
+} from '../storage/storyAudio';
 import { claimMedia, releaseMedia } from '../services/activeMedia';
 import type { DeviceMediaCommand } from '../../modules/suno-media-session';
 import {
@@ -144,6 +154,12 @@ const NARRATOR_RETRY_WINDOW_MS = 60_000;
 /** Paused longer than this, Play asks the server again from the same point instead of reloading the
  * old playlist / link: the server cleans up a story's stream files 15 min after its last play. */
 const LONG_PAUSE_MS = 10 * 60_000;
+/** How often the listening position is saved on the server while a read plays. */
+const LIVE_PROGRESS_MS = 20_000;
+/** Chunks made before a read starts playing (the server's START_CHUNKS), plus the chunks made
+ * past them before the next story is prefetched, so this story keeps a buffer while the server
+ * makes the next one's start. */
+const PREFETCH_AFTER_CHUNKS = 2 + 2;
 
 /** A narrator story played from the server's HLS playlist while the server reads it: one player
  * source that grows chunk by chunk (no swap, no gap), never a wait for the whole file. The
@@ -163,6 +179,12 @@ type LiveRead = {
   paused: boolean;
   /** The server said `stopped` and was asked to read on; a second `stopped` is a failure. */
   resumeAsked: boolean;
+  /** The chunk the read started at: the prefetch waits for PREFETCH_AFTER_CHUNKS made past it. */
+  startChunk: number;
+  /** The next story's prefetch was asked for (once per read). */
+  prefetched: boolean;
+  /** When the listening position was last saved on the server. */
+  lastProgressAt: number;
   /** The whole file the story is saved with once it is read. */
   save: PendingSave;
   saved: boolean;
@@ -240,6 +262,8 @@ export const useStoryPlayer = ({
   const preparingFromRef = useRef(0);
   // The loaded track is a System Voice file (its failure falls back to live speech, not to it).
   const trackIsSystemVoiceRef = useRef(false);
+  // The loaded track is a story saved on the phone (its cache key): a failure streams it instead.
+  const localTrackKeyRef = useRef('');
   const pausePlaybackRef = useRef<() => void>(() => undefined);
   // The URL of the server track loaded last (for the dev log of a track that fails).
   const trackUrlRef = useRef('');
@@ -308,15 +332,9 @@ export const useStoryPlayer = ({
 
   const resolveLanguage = (story: Story) => story.language || 'English';
 
-  /** Where the story is now, also while a narrator voice prepares. */
-  const currentPosition = () =>
-    playbackSourceRef.current === 'preparing' ? preparingFromRef.current : currentTimeRef.current;
-
-  /** After a narrator change: the same point in the story, on the new voice's timeline (its saved
-   * length when this story was read in it before, else the estimate). A finished story starts over. */
+  /** After a narrator change: the story starts over from the beginning in the new voice. The
+   * duration is the new voice's saved length when this story was read in it before, else the estimate. */
   const positionInNewVoice = (story: Story) => {
-    const position = currentPosition();
-    const finished = endingRef.current || position >= durationRef.current - 1;
     const narrator = resolveNarrator();
     const known = narrator
       ? isVoiceReady(narrator) && story.clonedVoiceId === narrator.id && story.duration
@@ -324,7 +342,7 @@ export const useStoryPlayer = ({
         : 0
       : (RENDERS_SYSTEM_VOICE && story.systemVoiceDuration) || 0;
     const duration = known || estimateDuration(storyText(story));
-    return { time: finished ? 0 : rescaleTime(position, durationRef.current, duration), duration };
+    return { time: 0, duration };
   };
 
   const clearNativeResync = () => {
@@ -425,7 +443,11 @@ export const useStoryPlayer = ({
     const next = isShuffleRef.current ? shuffledNext(story.id) : list[(index + 1) % list.length];
     if (!next) return;
     if (narratorId) {
-      prefetchStory({ text: storyText(next), language: resolveLanguage(next), voiceId: narratorId });
+      const language = resolveLanguage(next);
+      // Already saved on the phone: it plays from there, so the server must not make it again.
+      void hasLocalStory(storyAudioKey(next.id, narratorId, language, storyText(next))).then((saved) => {
+        if (!saved) prefetchStory({ text: storyText(next), language, voiceId: narratorId });
+      });
     } else {
       prefetchSpeech(...systemVoiceRequest(next));
     }
@@ -542,9 +564,13 @@ export const useStoryPlayer = ({
   /** Paused: the server reads only a few chunks past this point. */
   const pauseLiveRead = () => {
     const live = liveRef.current;
-    if (!live || live.ended || live.paused) return;
+    if (!live || live.paused) return;
+    const positionMs = currentTimeRef.current * 1000;
+    // A later play of this story continues from here.
+    saveStoryProgress(live.key, positionMs);
+    if (live.ended) return;
     live.paused = true;
-    pauseStoryStream(live.key, currentTimeRef.current * 1000);
+    pauseStoryStream(live.key, positionMs);
   };
 
   /** Playing again: the server reads on. */
@@ -593,6 +619,14 @@ export const useStoryPlayer = ({
           }
         }
         setAudioDuration(liveLength(live));
+        // The server makes the next story's prefetch before this story's own parts, so only once
+        // this story has its first parts plus 2 more made (or is read, for a short story).
+        const prefetchNow =
+          result.status === 'ready' || result.madeChunks >= live.startChunk + PREFETCH_AFTER_CHUNKS;
+        if (prefetchNow && !live.prefetched && !live.error) {
+          live.prefetched = true;
+          prepareAhead(story);
+        }
         if (live.error) {
           failLiveIfStalled(live);
           if (!isCurrent()) return;
@@ -617,6 +651,11 @@ export const useStoryPlayer = ({
       } else {
         stalledSince = 0;
       }
+      // The listening position, so a later play of this story continues there.
+      if (shouldPlayRef.current && Date.now() - live.lastProgressAt >= LIVE_PROGRESS_MS) {
+        live.lastProgressAt = Date.now();
+        saveStoryProgress(live.key, currentTimeRef.current * 1000);
+      }
       await new Promise((resolve) => setTimeout(resolve, LIVE_STATUS_POLL_MS));
     }
     if (!isCurrent() || live.error) return;
@@ -625,8 +664,10 @@ export const useStoryPlayer = ({
       saveClonedAudio(live.save, liveLength(live));
     }
     if (playIdRef.current === playId) playIdRef.current = '';
-    // Only now: the server makes the next story's prefetch before this story's own chunks.
-    prepareAhead(story);
+    if (!live.prefetched) {
+      live.prefetched = true;
+      prepareAhead(story);
+    }
   };
 
   /** A story track did not load or play (narrator file: 404, network; or a System Voice file):
@@ -637,6 +678,23 @@ export const useStoryPlayer = ({
     // A live read's clock is already the story's position.
     const resumeAt =
       awaitingPlayRef.current && !live ? pendingStartRef.current : currentTimeRef.current;
+    // A file saved on the phone that does not play: removed, and the story streams from the
+    // server instead.
+    const localKey = localTrackKeyRef.current;
+    localTrackKeyRef.current = '';
+    const localStory = storyRef.current;
+    const localNarrator = resolveNarrator();
+    if (localKey && localStory && localNarrator && shouldPlayRef.current) {
+      logStoryPlay(`"${localStory.title}" phone file failed (${message}), streaming from server`);
+      void dropStoryAudio(localKey);
+      awaitingPlayRef.current = false;
+      pendingStartRef.current = 0;
+      safePause();
+      setSource('preparing');
+      preparingFromRef.current = resumeAt;
+      void playClonedAudio(localStory, localNarrator, resumeAt, speakIdRef.current);
+      return;
+    }
     dropLiveRead();
     // Read in full but its playlist is gone (the server moved the story to storage): the whole
     // file plays on from the same point.
@@ -708,6 +766,13 @@ export const useStoryPlayer = ({
   /** Called with the player's real length of a narrator track (the server reports none). */
   const saveClonedAudio = (save: PendingSave, duration: number) => {
     const { story, audioUrl, voiceId, language } = save;
+    // Background download of the whole file: the next play of this story is from the phone.
+    void saveStoryAudio(
+      storyAudioKey(story.id, voiceId, language, storyText(story)),
+      { storyId: story.id, voiceId, language, title: story.title },
+      audioUrl,
+      duration,
+    );
     if (
       story.audioUri === audioUrl &&
       story.clonedVoiceId === voiceId &&
@@ -730,11 +795,26 @@ export const useStoryPlayer = ({
     const isCurrent = () => speakId === speakIdRef.current && shouldPlayRef.current;
     try {
       const language = resolveLanguage(story);
+      const known = story.clonedVoiceId === voice.id && story.duration ? story.duration : 0;
+      // Saved on the phone: plays at once, no server call and no download.
+      const cacheKey = storyAudioKey(story.id, voice.id, language, storyText(story));
+      setPlayingStoryAudio(cacheKey);
+      const local = await getLocalStory(cacheKey);
+      if (!isCurrent()) return;
+      if (local) {
+        logStoryPlay(`"${story.title}" from PHONE CACHE ${local.uri.split('/').pop()}`);
+        pendingSaveRef.current = null;
+        prepareAhead(story);
+        const length = local.duration || known || estimateDuration(storyText(story));
+        startClonedPlayback(local.uri, length, resumeAt, local.duration > 0);
+        localTrackKeyRef.current = cacheKey;
+        return;
+      }
+
       const playId = `${Date.now()}-${speakId}`;
       playIdRef.current = playId;
       // The resume point on this narrator's timeline: its saved length when this story was read
       // in it before, else the estimate. The server reads on from the chunk that holds it.
-      const known = story.clonedVoiceId === voice.id && story.duration ? story.duration : 0;
       const resumeSeconds =
         resumeAt > 0.4
           ? rescaleTime(resumeAt, durationRef.current, known || estimateDuration(storyText(story)))
@@ -748,6 +828,13 @@ export const useStoryPlayer = ({
         resumeSeconds * 1000,
       );
       if (!isCurrent() || started.kind === 'cancelled') return;
+      logStoryPlay(
+        started.kind === 'streaming'
+          ? `"${story.title}" from SERVER (HLS stream, being generated, ${voice.name})`
+          : started.kind === 'pending'
+            ? `"${story.title}" from SERVER (waiting for the whole file, ${voice.name})`
+            : `"${story.title}" from SERVER (whole file; not in phone cache yet)`,
+      );
 
       // Being read: its HLS playlist plays at once and grows as the server reads on; the player
       // follows it by itself, without waiting for the whole file.
@@ -762,6 +849,9 @@ export const useStoryPlayer = ({
           ended: false,
           paused: false,
           resumeAsked: false,
+          startChunk: started.startChunk,
+          prefetched: false,
+          lastProgressAt: Date.now(),
           save: { story, audioUrl: started.audioUrl, voiceId: voice.id, language },
           saved: false,
           error: '',
@@ -872,6 +962,7 @@ export const useStoryPlayer = ({
     if (playbackSourceRef.current === 'preparing') cancelSpeechRender();
     pendingSaveRef.current = null;
     trackIsSystemVoiceRef.current = false;
+    localTrackKeyRef.current = '';
 
     const narrator = resolveNarrator();
     // Cloned and ready: the narrator plays; otherwise System Voice, and the card says so.
@@ -1195,14 +1286,14 @@ export const useStoryPlayer = ({
     speakRemaining(story, 0);
   };
 
-  /** Narrator changed mid-story: the new voice (or System Voice, if the GPU is off) continues
-   * from the same point instead of restarting it. */
+  /** Narrator changed mid-story: the new voice (or System Voice, if the GPU is off) restarts the
+   * story from the beginning. */
   const switchVoiceAt = (story: Story) => {
     // Before cancelEndHold: a story in its end hold counts as finished.
     const { time, duration } = positionInNewVoice(story);
     if (blockedBySleepMode()) {
       // No start in the sleep window, but the old voice's track is dropped, so the next Play
-      // continues from this point in the new voice.
+      // starts from the beginning in the new voice.
       if (playbackSourceRef.current !== 'idle') {
         speakIdRef.current += 1;
         haltSpeech();
@@ -1376,9 +1467,12 @@ export const useStoryPlayer = ({
     if (!nativePlaying && shouldPlayRef.current && hasStartedRef.current) {
       shouldPlayRef.current = false;
       setIsPlaying(false);
+      // Another app, a call or the lock screen paused it: the server pauses too.
+      pauseLiveRead();
     } else if (nativePlaying && !shouldPlayRef.current) {
       shouldPlayRef.current = true;
       setIsPlaying(true);
+      resumeLiveRead();
     }
   };
 
@@ -1674,7 +1768,7 @@ export const useStoryPlayer = ({
       switchVoiceAt(story);
       return;
     }
-    // Paused / stopped: the next Play continues from the same point in the new voice.
+    // Paused / stopped: the next Play starts from the beginning in the new voice.
     const { time, duration } = positionInNewVoice(story);
     if (playbackSourceRef.current !== 'idle') {
       // Drop the old voice's track / utterance so Play starts in the new voice.

@@ -3,6 +3,11 @@ import { BackHandler, Platform } from 'react-native';
 import { showToast } from '../components/Common/Toast';
 import { RootScreen } from '../Types';
 
+/** Where Forgot password goes back to: the page that opened it, Change password (signed in) or
+ * Login (signed out, or adding an account). Used by its own Back link too. */
+export const forgotPasswordReturn = (signedIn: boolean, addingAccount: boolean): RootScreen =>
+  signedIn && !addingAccount ? 'ChangePassword' : 'Login';
+
 /** A second Back on Home within this time closes the app. */
 const EXIT_WINDOW_MS = 2000;
 
@@ -50,7 +55,7 @@ export const useAndroidBack = (
   addingAccount = false,
   /** Sleep timer opened from Now Playing's ⋮ menu goes back there (else Profile). */
   sleepTimerReturn: RootScreen = 'Profile',
-  /** Signed in: Forgot password was opened from Change password, so Back goes there. */
+  /** Forgot password opened signed in (from Change password) goes back there. */
   signedIn = false,
 ) => {
   const sleepReturnRef = useRef(sleepTimerReturn);
@@ -84,8 +89,8 @@ export const useAndroidBack = (
             ? 'NowPlaying'
             : screen === 'SleepTimer'
               ? sleepReturnRef.current
-              : screen === 'ForgotPassword' && signedInRef.current && !addingAccountRef.current
-                ? 'ChangePassword'
+              : screen === 'ForgotPassword'
+                ? forgotPasswordReturn(signedInRef.current, addingAccountRef.current)
                 : BACK_TARGET[screen];
         navigateRef.current(target);
         return true;

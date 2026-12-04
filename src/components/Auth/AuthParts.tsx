@@ -160,6 +160,7 @@ type AuthFieldProps = Pick<
   | 'textContentType'
   | 'returnKeyType'
   | 'onSubmitEditing'
+  | 'maxLength'
 > & {
   label: string;
   icon: keyof typeof MaterialIcons.glyphMap;

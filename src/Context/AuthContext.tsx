@@ -1,9 +1,10 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthReply, AuthUser, loginRequest, signupRequest } from '../services/authApi';
 import {
+  fetchUser,
   onSessionExpired,
   onTokensRefreshed,
-  removeAvatar,
+  removeAvatar as removeAvatarOnServer,
   revokeOnServer,
   setSessions,
   updateProfile,
@@ -11,7 +12,6 @@ import {
 } from '../services/authSession';
 import { showToast } from '../components/Common/Toast';
 import { setVoiceOwner } from '../services/deviceId';
-import { markJustLoggedIn } from '../services/loginLocation';
 import { setPendingEmail } from '../services/pendingSignup';
 import { preloadAvatar } from '../components/Common/UserAvatar';
 import { EMPTY_VAULT, readVault, Vault, writeVault } from '../storage/authVault';
@@ -43,6 +43,14 @@ type AuthContextValue = {
   /** Edit account: a new name for the active account, saved on the server (PATCH /auth/me) and
    * then on this phone. Throws (AuthError) when the server can't save it. */
   renameAccount: (name: string) => Promise<void>;
+  /** Edit account → Choose photo: uploads the JPEG at `uri` as the active account's picture.
+   * Throws (AuthError) when the server can't save it. */
+  changeAvatar: (uri: string) => Promise<void>;
+  /** Edit account → Remove photo. Throws (AuthError) when the server can't remove it. */
+  removeAvatar: () => Promise<void>;
+  /** A saved account's picture link (`failedUrl`) didn't load (links work 1 hour): asks the
+   * server for a fresh one. At most once per link, so a missing picture never loops. */
+  refreshAvatar: (userId: number, failedUrl: string) => void;
   /** My account → profile photo: a local photo file to upload, or null to remove it. Saved on the
    * server, then shown in every avatar. Throws (AuthError) when the server can't save it. */
   setAvatar: (photo: { uri: string; type?: string } | null) => Promise<void>;
@@ -57,6 +65,9 @@ type AuthContextValue = {
   clearWelcome: () => void;
 };
 
+/** A picture link without its signature (?X-Amz-…): the same while the picture is the same. */
+const unsignedLink = (url: string | null | undefined) => url?.split('?')[0] ?? null;
+
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -67,6 +78,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [addingAccount, setAddingAccount] = useState(false);
   // The saved logins as last written: changes build on it, not on a render's copy.
   const vaultRef = useRef<Vault>(EMPTY_VAULT);
+  // Picture links that failed and were already refreshed this run (see refreshAvatar).
+  const avatarRefreshed = useRef(new Set<string>());
 
   /** Shows the active login. setSessions / setVoiceOwner first: every request after this (the
    * account's voices and stories) is made as that account. */
@@ -111,19 +124,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     // A refresh saved new tokens: kept here too, so a later save never writes back the old,
-    // now cancelled refresh token.
+    // now cancelled refresh token. Its reply also has the account as the server has it now (a new
+    // name, or a fresh picture link: the saved one may have run out).
     const offRefreshed = onTokensRefreshed((userId, tokens, freshUser) => {
       const vault = vaultRef.current;
       const before = vault.sessions.find((session) => session.user.id === userId)?.user;
       // The server's account (a new name or photo from another phone) comes along with a refresh.
       const changed =
         Boolean(freshUser && before) &&
-        (freshUser?.name !== before?.name || (freshUser?.avatarPath ?? null) !== (before?.avatarPath ?? null));
+        (freshUser?.name !== before?.name || unsignedLink(freshUser?.avatarUrl) !== unsignedLink(before?.avatarUrl));
       vaultRef.current = {
         ...vault,
         sessions: vault.sessions.map((session) =>
           session.user.id === userId
-            ? { ...session, ...tokens, user: changed && freshUser ? { ...session.user, ...freshUser } : session.user }
+            ? { ...session, ...tokens, user: freshUser ? { ...session.user, ...freshUser } : session.user }
             : session,
         ),
       };
@@ -163,10 +177,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await apply({ activeId: current.id, sessions: [{ ...tokens, user: current }, ...others] });
       // Security → Login activity → Recent logins.
       void addLogin(current);
-      // Home then asks for location (Allow / Deny) for this login's city.
-      markJustLoggedIn(current.id);
       setWelcomeName(current.name);
       setAddingAccount(false);
+    };
+    /** The account as the server just answered it, saved on this phone (name and picture). */
+    const saveUser = async (saved: AuthUser) => {
+      const vault = vaultRef.current;
+      if (!vault.sessions.some((session) => session.user.id === saved.id)) return;
+      await apply({
+        ...vault,
+        sessions: vault.sessions.map((session) =>
+          session.user.id === saved.id ? { ...session, user: { ...session.user, ...saved } } : session,
+        ),
+      });
     };
     return {
       status,
@@ -232,27 +255,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       renameAccount: async (name) => {
         // Saved on the server first (throws when it can't be): then this phone keeps the name
         // exactly as the server saved it.
-        const saved = await updateProfile(name);
-        const vault = vaultRef.current;
-        await apply({
-          ...vault,
-          sessions: vault.sessions.map((session) =>
-            session.user.id === saved.id ? { ...session, user: { ...session.user, name: saved.name } } : session,
-          ),
+        await saveUser(await updateProfile(name));
+      },
+      changeAvatar: async (uri) => {
+        await saveUser(await uploadAvatar(uri));
+      },
+      removeAvatar: async () => {
+        await removeAvatarOnServer();
+        const active = vaultRef.current.sessions.find((session) => session.user.id === vaultRef.current.activeId);
+        if (active) await saveUser({ ...active.user, avatarUrl: null, avatarPath: null });
+      },
+      refreshAvatar: (userId, failedUrl) => {
+        // Once per link: every circle showing it fails together, and a fresh link that fails
+        // too (file gone, offline) is not asked again.
+        if (avatarRefreshed.current.has(failedUrl)) return;
+        avatarRefreshed.current.add(failedUrl);
+        void fetchUser(userId).then((fresh) => {
+          if (fresh) void saveUser(fresh);
         });
       },
       setAvatar: async (photo) => {
         // On the server first (throws when it can't be), then every avatar on this phone shows it.
-        const saved = photo ? await uploadAvatar(photo.uri, photo.type) : await removeAvatar();
-        const vault = vaultRef.current;
-        await apply({
-          ...vault,
-          sessions: vault.sessions.map((session) =>
-            session.user.id === saved.id
-              ? { ...session, user: { ...session.user, avatarPath: saved.avatarPath ?? null } }
-              : session,
-          ),
-        });
+        if (photo) {
+          await saveUser(await uploadAvatar(photo.uri, photo.type));
+          return;
+        }
+        await removeAvatarOnServer();
+        const active = vaultRef.current.sessions.find((session) => session.user.id === vaultRef.current.activeId);
+        if (active) await saveUser({ ...active.user, avatarUrl: null, avatarPath: null });
       },
       addingAccount,
       startAddAccount: () => {

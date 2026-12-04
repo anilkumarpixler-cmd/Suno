@@ -283,6 +283,9 @@ export const NowPlayingScreen: React.FC = () => {
                 ? `${activeStory.category} · ${narrator.name}`
                 : `${activeStory.category} · System Voice`}
           </Text>
+          {/* <Text   style={{color:"white"}}>
+            {activeStory.script}
+          </Text> */}
 
           <View
             ref={barRef}

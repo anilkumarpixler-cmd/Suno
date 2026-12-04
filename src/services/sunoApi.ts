@@ -1,5 +1,6 @@
 import { CreateStoryInput, Story, Voice } from '../Types';
 import { isStoryLanguage } from '../Data/albums';
+import { StoryText, getStoryTexts, saveStoryText } from '../storage/storyTexts';
 import { readRecordingBase64 } from '../storage/voiceAudio';
 import { API_BASE_URL } from './apiConfig';
 import { getActiveUserId, getFreshAccessToken, refreshTokens } from './authSession';
@@ -167,6 +168,42 @@ export const deleteVoiceOnServer = async (voiceId: string): Promise<void> => {
   if (!response.ok) throw new Error(await readError(response));
 };
 
+export type SupportRequestType = 'problem' | 'contact' | 'feedback' | 'rating' | 'feature' | 'story_request';
+
+export type SupportRequestInput = {
+  type: SupportRequestType;
+  /** The form's answers by field key. */
+  fields: Record<string, string>;
+  /** Rate App only: 1–5. */
+  rating?: number;
+  appVersion: string;
+  platform: string;
+  osVersion: string;
+  /** Report a Problem only. */
+  theme?: 'dark' | 'light';
+};
+
+/** Help & Support → Send: saved on the server. Returns its number (shown as "#12"). Throws
+ * "Server not connected" when the server can't be reached. */
+export const sendSupportRequest = async (input: SupportRequestInput): Promise<number> => {
+  const response = await apiFetch('/v1/support', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      type: input.type,
+      fields: input.fields,
+      rating: input.rating,
+      app_version: input.appVersion,
+      platform: input.platform,
+      os_version: input.osVersion,
+      theme: input.theme,
+    }),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  const data = (await response.json()) as { id: number };
+  return data.id;
+};
+
 type StoryDto = {
   id: number;
   child_name: string;
@@ -206,12 +243,65 @@ const toStory = (item: StoryDto): Story => {
   };
 };
 
+/** A row of GET /api/stories: no text (that comes from GET /api/stories/{id}). */
+type StoryListDto = Pick<StoryDto, 'id' | 'title' | 'age' | 'language' | 'story_type' | 'created_at'>;
+
+// Stories per page: one more page is asked for when the list is scrolled to its end.
+export const STORY_PAGE_SIZE = 5;
+// Texts not saved yet (first start, new stories) are fetched this many at a time.
+const STORY_TEXT_FETCHES_AT_ONCE = 4;
+
 // The server runs with redirect_slashes=False: the trailing slash is required.
-export const fetchStories = async (): Promise<Story[]> => {
-  const response = await apiFetch('/api/stories/');
+const fetchStoryList = async (offset: number): Promise<StoryListDto[]> => {
+  const response = await apiFetch(`/api/stories/?limit=${STORY_PAGE_SIZE}&offset=${offset}`);
   if (!response.ok) throw new Error(await readError(response));
   const data: unknown = await response.json();
-  return Array.isArray(data) ? data.map((item) => toStory(item as StoryDto)) : [];
+  return Array.isArray(data) ? (data as StoryListDto[]) : [];
+};
+
+/** One story's full text, saved for next time. null: no longer on the server. */
+const fetchStoryText = async (id: number): Promise<StoryText | null> => {
+  const response = await apiFetch(`/api/stories/${id}`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await readError(response));
+  const item = (await response.json()) as StoryDto;
+  const text: StoryText = { content: item.content, narratorId: item.narrator_id };
+  await saveStoryText(id, text);
+  return text;
+};
+
+export type StoriesPage = {
+  stories: Story[];
+  /** Rows the server sent: the next page starts at `offset + count`. */
+  count: number;
+  /** A full page came back, so there may be more after it. */
+  hasMore: boolean;
+};
+
+/**
+ * One page of server stories (newest first) with their text: the list page, then the text of
+ * each story on it not saved on the phone yet (a story's text never changes, so it is downloaded
+ * only once).
+ */
+export const fetchStoriesPage = async (offset: number): Promise<StoriesPage> => {
+  const list = await fetchStoryList(offset);
+  const ids = list.map((item) => item.id);
+  const texts = await getStoryTexts(ids);
+  const missing = ids.filter((id) => !texts.has(id));
+  // A few at a time: a first start with hundreds of stories doesn't flood the server.
+  for (let start = 0; start < missing.length; start += STORY_TEXT_FETCHES_AT_ONCE) {
+    const batch = missing.slice(start, start + STORY_TEXT_FETCHES_AT_ONCE);
+    const fetched = await Promise.all(batch.map(fetchStoryText));
+    fetched.forEach((text, index) => {
+      if (text) texts.set(batch[index], text);
+    });
+  }
+  const stories = list.flatMap((item) => {
+    const text = texts.get(item.id);
+    if (!text) return [];
+    return [toStory({ ...item, content: text.content, narrator_id: text.narratorId } as StoryDto)];
+  });
+  return { stories, count: list.length, hasMore: list.length === STORY_PAGE_SIZE };
 };
 
 export const createStoryOnServer = async (input: CreateStoryInput): Promise<Story> => {
@@ -229,7 +319,10 @@ export const createStoryOnServer = async (input: CreateStoryInput): Promise<Stor
     }),
   });
   if (!response.ok) throw new Error(await readError(response));
-  return toStory((await response.json()) as StoryDto);
+  const created = (await response.json()) as StoryDto;
+  // Saved now, so the next list refresh doesn't download the text again.
+  await saveStoryText(created.id, { content: created.content, narratorId: created.narrator_id });
+  return toStory(created);
 };
 
 export type StoryItem = {
@@ -254,6 +347,8 @@ export type StoryRead =
       playlistUrl: string;
       /** Words in each chunk, to estimate the length of the chunks not read yet. */
       chunkWords: number[];
+      /** The chunk the read starts at (0, or later when resuming). */
+      startChunk: number;
       /** Where the server continues the story (ms): the resume point, or with `resumeReset` the
        * first part not read yet (the resume point was past it). */
       startMs: number;
@@ -311,6 +406,7 @@ export const readStory = async (
       chunkWords: Array.from({ length: chunkCount }, (_, index) =>
         Math.max(1, Number(words[index]) || 1),
       ),
+      startChunk: Math.max(0, Number(data.start_chunk) || 0),
       startMs: Math.max(0, Number(data.start_ms) || 0),
       resumeReset: Boolean(data.resume_reset),
     };
@@ -357,6 +453,15 @@ export const pauseStoryStream = (key: string, positionMs: number) => {
 /** Playing again after a pause: the server reads on (also a stream stopped meanwhile). Best effort. */
 export const resumeStoryStream = (key: string) => {
   void apiFetch(`/v1/tts/stream/${key}/resume`, { method: 'POST' }).catch(() => undefined);
+};
+
+/** Where the listener is, so a later play of this story continues there. Best effort. */
+export const saveStoryProgress = (key: string, positionMs: number) => {
+  void apiFetch(`/v1/tts/stream/${key}/progress`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ position_ms: Math.max(0, Math.round(positionMs)) }),
+  }).catch(() => undefined);
 };
 
 const waitStoryFile = async (path: string): Promise<StoryAudioStatus> => {
