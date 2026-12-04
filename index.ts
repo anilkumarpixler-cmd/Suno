@@ -4,6 +4,9 @@ import 'expo-router/entry';
 import { loadAndroidWidget } from './src/widget/androidWidget';
 import { widgetTaskHandler } from './src/widget/widgetTaskHandler';
 import { registerWidgetPlaybackTask } from './src/widget/widgetPlayer';
+// Home → 🔔 login alerts as Android notifications: its background task is defined here, at start,
+// so Android can run it with Suno closed (an APK without the module simply skips it).
+import './src/services/loginAlertNotifier';
 
 // iOS, web, or a build without the widget: nothing to register.
 const widgets = loadAndroidWidget();

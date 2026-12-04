@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, TextInput, View, Text } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { TopSafeView } from '@/components/Common/TopSafeView';
 import { useApp } from '@/Context/AppContext';
 import { spacing, theme, ThemeColors } from '@/Theme/Index';
 import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
@@ -244,7 +244,7 @@ export const FamilyVoicesScreen: React.FC = () => {
   const noMatches = Boolean(normalizedQuery) && shownVoices.length === 0 && !showSystemVoice;
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <TopSafeView style={styles.container}>
       <View style={styles.header}>
         <Pressable
           style={styles.backButton}
@@ -431,7 +431,7 @@ export const FamilyVoicesScreen: React.FC = () => {
           <Text style={styles.addVoiceButtonText}>Add family voice</Text>
         </Pressable>
       </ScrollView>
-    </SafeAreaView>
+    </TopSafeView>
   );
 };
 

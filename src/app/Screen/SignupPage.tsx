@@ -42,9 +42,9 @@ export const SignupScreen: React.FC = () => {
 
     busyRef.current = true;
     setBusy(true);
-    // Creates the account and logs in; the app then moves to Home by itself.
+    // Creates the account (not signed in), then Verify email → Login.
     signup(trimmedName, email, password)
-      .then(() => showToast('Account created', 'success'))
+      .then(() => setCurrentScreen('VerifyOtp'))
       .catch((error: unknown) => {
         showToast(error instanceof Error ? error.message : 'Could not create the account', 'error');
       })

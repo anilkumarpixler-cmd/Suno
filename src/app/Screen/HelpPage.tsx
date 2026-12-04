@@ -1,6 +1,17 @@
 import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
-import React, { useState } from 'react';
-import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  BackHandler,
+  Keyboard,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Header } from '@/components/Common/header';
@@ -43,7 +54,7 @@ const SUPPORT_ITEMS: SupportItem[] = [
           label: "What's it about?",
           placeholder: '',
           required: true,
-          choices: ['Playing stories', 'Family voices', 'Create story', 'Login & account', 'Widget', 'Other'],
+          choices: ['Playing stories', 'Family voices', 'Create story', 'Login & account', 'Notifications', 'Widget', 'Other'],
         },
         { key: 'what', label: 'What happened?', placeholder: 'e.g. The story stopped after a few seconds', required: true },
         { key: 'steps', label: 'Steps to repeat it', placeholder: 'e.g. Open a story → tap Play → wait' },
@@ -127,6 +138,66 @@ const SUPPORT_GROUPS: Array<{ group: SupportItem['group']; title: string }> = [
   { group: 'ideas', title: 'Share ideas' },
 ];
 
+type FaqTopic = 'playing' | 'voices' | 'account' | 'notifications' | 'widget';
+
+/** The FAQ's topic cards, in page order. */
+const FAQ_TOPICS: Array<{ topic: FaqTopic; title: string }> = [
+  { topic: 'playing', title: 'Playing stories' },
+  { topic: 'voices', title: 'Family voices' },
+  { topic: 'account', title: 'Account & security' },
+  { topic: 'notifications', title: 'Notifications' },
+  { topic: 'widget', title: 'Widget' },
+];
+
+/** Search → open, nothing typed yet: tap one instead of typing. */
+const SUGGESTED_SEARCHES = ['Login', 'Notifications', 'Voice', 'Sleep timer', 'Widget', 'Password', 'Account'];
+
+/** Each question's topic card (by question; a question not listed goes under Playing stories). */
+const TOPIC_OF: Record<string, FaqTopic> = {
+  'How do I add a family voice?': 'voices',
+  'How do I use the home screen widget?': 'widget',
+  'How do I switch or add accounts?': 'account',
+  'How do I change my password?': 'account',
+  'Where can I see where my account is logged in?': 'account',
+  'How do I log out another phone?': 'account',
+  'Why does Login activity say "Showing this phone only"?': 'account',
+  'Why does Login activity show a city?': 'account',
+  'What happens when I deactivate my account?': 'account',
+  'How do I delete my account?': 'account',
+  'What is the bell on Home?': 'notifications',
+  'What does "Not my device" do?': 'notifications',
+  "Why don't I get login notifications?": 'notifications',
+};
+const topicOf = (question: string): FaqTopic => TOPIC_OF[question] ?? 'playing';
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** `text` with every match of `query` (any case) bold in the accent colour. */
+const Highlight: React.FC<{ text: string; query: string; style: object; markStyle: object }> = ({
+  text,
+  query,
+  style,
+  markStyle,
+}) => {
+  const needle = query.trim().replace(/\s+/g, ' ');
+  if (!needle) return <Text style={style}>{text}</Text>;
+  const parts = text.split(new RegExp(`(${escapeRegExp(needle)})`, 'gi'));
+  return (
+    <Text style={style}>
+      {parts.map((part, index) =>
+        // split with one capture group: the matches are at the odd places.
+        index % 2 === 1 ? (
+          <Text key={index} style={markStyle}>
+            {part}
+          </Text>
+        ) : (
+          part
+        ),
+      )}
+    </Text>
+  );
+};
+
 /** Questions about what Suno really does (kept in step with the app's own screens and labels). */
 const FAQS: Array<{ question: string; answer: string }> = [
   {
@@ -170,6 +241,41 @@ const FAQS: Array<{ question: string; answer: string }> = [
       'Go to Profile → Security → Change password. Enter your current password and the new one. Your other phones are logged out after the change.',
   },
   {
+    question: 'Where can I see where my account is logged in?',
+    answer:
+      'Go to Profile → Security → Login activity. The top card shows this phone. Recent logins lists your logins on all your phones, grouped by day and marked Active or Logged out.',
+  },
+  {
+    question: 'How do I log out another phone?',
+    answer:
+      'Login activity → Recent logins → Select. Pick the Active logins (or Select all active) and tap Log out. Pick this phone too and you are logged out here as well.',
+  },
+  {
+    question: 'Why does Login activity say "Showing this phone only"?',
+    answer:
+      "Suno can't reach its server, so only the logins saved on this phone are shown. Logging out other phones needs the internet.",
+  },
+  {
+    question: 'Why does Login activity show a city?',
+    answer:
+      "After you log in, Suno asks for your approximate location. Allow it and that login shows your city; deny it and it shows Location unknown. Only the city name is saved, never your exact position. You can turn it off any time in Settings → Apps → Suno → Permissions → Location.",
+  },
+  {
+    question: 'What is the bell on Home?',
+    answer:
+      'It tells you when your account logs in on another phone. Tap it to open Notifications, then tap "Yes, it\'s me" to clear the alert, or "Not my device" if it wasn\'t you. Answered alerts stay under Earlier; swipe one to remove it, or tap Clear all.',
+  },
+  {
+    question: 'What does "Not my device" do?',
+    answer:
+      'That phone is logged out right away. Suno then offers Change password, since someone may know your password.',
+  },
+  {
+    question: "Why don't I get login notifications?",
+    answer:
+      "Allow notifications for Suno in your phone's Settings (Apps → Suno → Notifications → Login alerts). With Suno closed, Android checks about every 15 minutes, and not at all after a Force stop. Make sure you have the latest version of Suno.",
+  },
+  {
     question: 'What happens when I deactivate my account?',
     answer:
       'My account → Account management → Deactivate account. You are logged out on all your phones and the account pauses for 7 days; your voices and stories are kept. Log in again and tap Log in on the message to reactivate it.',
@@ -190,13 +296,15 @@ const FAQS: Array<{ question: string; answer: string }> = [
   },
 ];
 
-/** One question: tap to show or hide its answer (the page keeps one open at a time). */
-const FaqItem: React.FC<{ question: string; answer: string; open: boolean; onToggle: () => void }> = ({
-  question,
-  answer,
-  open,
-  onToggle,
-}) => {
+/** One question: tap to show or hide its answer. While searching, the typed words are
+ * highlighted. */
+const FaqItem: React.FC<{
+  question: string;
+  answer: string;
+  open: boolean;
+  onToggle: () => void;
+  query: string;
+}> = ({ question, answer, open, onToggle, query }) => {
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
   return (
@@ -208,11 +316,35 @@ const FaqItem: React.FC<{ question: string; answer: string; open: boolean; onTog
         accessibilityState={{ expanded: open }}
         accessibilityLabel={question}>
         <MaterialIcons name="help-outline" size={22} color={colors.primary} />
-        <Text style={styles.question}>{question}</Text>
+        <Highlight text={question} query={query} style={styles.question} markStyle={styles.mark} />
         <MaterialIcons name={open ? 'expand-less' : 'expand-more'} size={24} color={colors.textMuted} />
       </Pressable>
-      {open ? <Text style={styles.answer}>{answer}</Text> : null}
+      {open ? <Highlight text={answer} query={query} style={styles.answer} markStyle={styles.mark} /> : null}
     </View>
+  );
+};
+
+/** One Get help / Share ideas row: opens its sheet. */
+const SupportRow: React.FC<{ item: SupportItem; onPress: () => void; query: string }> = ({
+  item,
+  onPress,
+  query,
+}) => {
+  const styles = useThemedStyles(makeStyles);
+  const { colors } = useAppTheme();
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.contactRow, pressed && styles.rowPressed]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${item.title}, ${item.subtitle}`}>
+      <MaterialIcons name={item.icon} size={22} color={colors.primary} />
+      <View style={styles.contactText}>
+        <Highlight text={item.title} query={query} style={styles.contactTitle} markStyle={styles.mark} />
+        <Highlight text={item.subtitle} query={query} style={styles.contactEmail} markStyle={styles.mark} />
+      </View>
+      <MaterialIcons name="chevron-right" size={24} color={colors.textMuted} />
+    </Pressable>
   );
 };
 
@@ -229,14 +361,69 @@ export const HelpScreen: React.FC = () => {
   const [sheetVisible, setSheetVisible] = useState(false);
   // FAQ: one answer open at a time, and a search over questions and answers.
   const [openQuestion, setOpenQuestion] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
+  const [query, setQueryState] = useState('');
+  // While searching every matching answer shows; these are the ones closed by a tap.
+  const [closedInSearch, setClosedInSearch] = useState<string[]>([]);
+  const setQuery = (text: string) => {
+    setQueryState(text);
+    setClosedInSearch([]);
+  };
+  // Header 🔍 (as on Albums / Favorites): opens the search box under the header.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const closeSearch = () => {
+    setQuery('');
+    setSearchOpen(false);
+  };
+  const toggleSearch = () => (searchOpen ? closeSearch() : setSearchOpen(true));
+
+  // Android Back with the search open closes the search first (added after useAndroidBack's
+  // listener, so it runs first).
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !searchOpen) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeSearch();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [searchOpen]);
+
   const normalizedQuery = normalize(query);
-  const shownFaqs = normalizedQuery
-    ? FAQS.filter(
-        (faq) =>
-          normalize(faq.question).includes(normalizedQuery) || normalize(faq.answer).includes(normalizedQuery),
-      )
-    : FAQS;
+  // Typing: only the matches show (right under the box, no scrolling).
+  const searching = normalizedQuery !== '';
+  const matches = (...texts: string[]) => texts.some((text) => normalize(text).includes(normalizedQuery));
+  const shownFaqs = searching ? FAQS.filter((faq) => matches(faq.question, faq.answer)) : FAQS;
+  // The Get help / Share ideas rows count too ("bug", "email", "rate").
+  const shownSupport = searching ? SUPPORT_ITEMS.filter((item) => matches(item.title, item.subtitle)) : [];
+  const resultCount = shownFaqs.length + shownSupport.length;
+
+  const isOpen = (question: string) =>
+    searching ? !closedInSearch.includes(question) : openQuestion === question;
+  const toggleQuestion = (question: string) => {
+    if (searching) {
+      setClosedInSearch((closed) =>
+        closed.includes(question) ? closed.filter((item) => item !== question) : [...closed, question],
+      );
+      return;
+    }
+    setOpenQuestion((current) => (current === question ? null : question));
+  };
+
+  const renderFaqs = (faqs: typeof FAQS) => (
+    <View style={styles.list}>
+      {faqs.map((faq, index) => (
+        <View key={faq.question}>
+          {index > 0 ? <View style={styles.divider} /> : null}
+          <FaqItem
+            question={faq.question}
+            answer={faq.answer}
+            open={isOpen(faq.question)}
+            onToggle={() => toggleQuestion(faq.question)}
+            query={searching ? query : ''}
+          />
+        </View>
+      ))}
+    </View>
+  );
   const deviceLabel = `${Platform.OS === 'ios' ? 'iOS' : Platform.OS === 'android' ? 'Android' : Platform.OS} ${Platform.Version}`;
 
   /** The phone's email app with `subject` and `lines`, then the app / device / account (so a
@@ -287,42 +474,24 @@ export const HelpScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <Header title="Help & Support" showBack onBack={() => setCurrentScreen('Profile')} />
-      <ScrollView
-        contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag">
-        {SUPPORT_GROUPS.map(({ group, title }) => (
-          <React.Fragment key={group}>
-            <SectionTitle>{title}</SectionTitle>
-            <View style={styles.list}>
-              {SUPPORT_ITEMS.filter((item) => item.group === group).map((item, index) => (
-                <View key={item.id}>
-                  {index > 0 ? <View style={styles.divider} /> : null}
-                  <Pressable
-                    style={({ pressed }) => [styles.contactRow, pressed && styles.rowPressed]}
-                    onPress={() => openItem(item)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${item.title}, ${item.subtitle}`}>
-                    <MaterialIcons name={item.icon} size={22} color={colors.primary} />
-                    <View style={styles.contactText}>
-                      <Text style={styles.contactTitle}>{item.title}</Text>
-                      <Text style={styles.contactEmail} numberOfLines={1}>
-                        {item.subtitle}
-                      </Text>
-                    </View>
-                    <MaterialIcons name="chevron-right" size={24} color={colors.textMuted} />
-                  </Pressable>
-                </View>
-              ))}
-            </View>
-          </React.Fragment>
-        ))}
-
-        <SectionTitle>Frequently asked questions</SectionTitle>
-        {/* The same search box as Albums / Favorites: questions and answers both count. */}
-        <View style={styles.searchBox}>
+      <Header
+        title="Help & Support"
+        showBack
+        onBack={() => setCurrentScreen('Profile')}
+        rightElement={
+          <TouchableOpacity
+            style={styles.headerIcon}
+            onPress={toggleSearch}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: searchOpen }}
+            accessibilityLabel={searchOpen ? 'Close search' : 'Search questions'}>
+            <MaterialIcons name={searchOpen ? 'close' : 'search'} size={26} color={colors.textDark} />
+          </TouchableOpacity>
+        }
+      />
+      {/* The same search box as Albums / Favorites: questions and answers both count. */}
+      {searchOpen && (
+        <View style={[styles.searchBox, styles.searchBoxTop]}>
           <MaterialIcons name="search" size={22} color={colors.textMuted} style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
@@ -331,8 +500,10 @@ export const HelpScreen: React.FC = () => {
             placeholder="Search questions"
             placeholderTextColor={colors.placeholder}
             selectionColor={colors.primary}
+            autoFocus
             autoCorrect={false}
             returnKeyType="search"
+            onSubmitEditing={() => Keyboard.dismiss()}
             accessibilityLabel="Search questions"
           />
           {query !== '' && (
@@ -345,49 +516,131 @@ export const HelpScreen: React.FC = () => {
             </Pressable>
           )}
         </View>
-        {shownFaqs.length > 0 ? (
-          <View style={styles.list}>
-            {shownFaqs.map((faq, index) => (
-              <View key={faq.question}>
-                {index > 0 ? <View style={styles.divider} /> : null}
-                <FaqItem
-                  question={faq.question}
-                  answer={faq.answer}
-                  open={openQuestion === faq.question}
-                  onToggle={() =>
-                    setOpenQuestion((current) => (current === faq.question ? null : faq.question))
-                  }
-                />
-              </View>
+      )}
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag">
+        {/* Search open, nothing typed: suggested searches (as the Sleep timer chips). */}
+        {searchOpen && !searching ? (
+          <View style={styles.chipRow}>
+            {SUGGESTED_SEARCHES.map((word) => (
+              <Pressable
+                key={word}
+                style={({ pressed }) => [styles.chip, pressed && styles.rowPressed]}
+                onPress={() => setQuery(word)}
+                accessibilityRole="button"
+                accessibilityLabel={`Search ${word}`}>
+                <Text style={styles.chipText}>{word}</Text>
+              </Pressable>
             ))}
           </View>
+        ) : null}
+
+        {searching ? (
+          resultCount > 0 ? (
+            <>
+              <Text style={styles.resultCount}>
+                {resultCount === 1 ? '1 result' : `${resultCount} results`}
+              </Text>
+              {shownSupport.length > 0 ? (
+                <>
+                  <SectionTitle>Get help</SectionTitle>
+                  <View style={styles.list}>
+                    {shownSupport.map((item, index) => (
+                      <View key={item.id}>
+                        {index > 0 ? <View style={styles.divider} /> : null}
+                        <SupportRow item={item} onPress={() => openItem(item)} query={query} />
+                      </View>
+                    ))}
+                  </View>
+                </>
+              ) : null}
+              {shownFaqs.length > 0 ? (
+                <>
+                  <SectionTitle>Questions</SectionTitle>
+                  {renderFaqs(shownFaqs)}
+                </>
+              ) : null}
+            </>
+          ) : (
+            // As on Albums / Favorites: a faded "search, no result".
+            <View style={styles.empty}>
+              <View style={styles.watermark} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                <MaterialIcons name="search-off" size={88} color={colors.textMuted} />
+              </View>
+              <Text style={styles.emptyTitle}>{`No answers for "${query.trim()}"`}</Text>
+              <Text style={styles.emptySub}>Try another word, or ask us directly.</Text>
+              {contactItem ? (
+                <Pressable
+                  onPress={() => openItem(contactItem)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Contact Support">
+                  <Text style={styles.noAnswersLink}>Contact Support</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          )
         ) : (
-          <View style={styles.noAnswers}>
-            <Text style={styles.noAnswersText}>{`No answers for "${query.trim()}"`}</Text>
-            {contactItem ? (
+          <>
+            {/* The top: "How can we help?" as a search bar; a tap opens the search (as 🔍). */}
+            {!searchOpen ? (
               <Pressable
-                onPress={() => openItem(contactItem)}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Contact Support">
-                <Text style={styles.noAnswersLink}>Contact Support</Text>
+                style={({ pressed }) => [styles.searchBox, styles.helpBar, pressed && styles.rowPressed]}
+                onPress={() => setSearchOpen(true)}
+                accessibilityRole="search"
+                accessibilityLabel="How can we help? Search questions">
+                <MaterialIcons name="search" size={22} color={colors.textMuted} style={styles.searchIcon} />
+                <Text style={styles.helpBarText}>How can we help?</Text>
               </Pressable>
             ) : null}
-          </View>
+
+            {SUPPORT_GROUPS.map(({ group, title }) => (
+              <React.Fragment key={group}>
+                <SectionTitle>{title}</SectionTitle>
+                <View style={styles.list}>
+                  {SUPPORT_ITEMS.filter((item) => item.group === group).map((item, index) => (
+                    <View key={item.id}>
+                      {index > 0 ? <View style={styles.divider} /> : null}
+                      <SupportRow item={item} onPress={() => openItem(item)} query="" />
+                    </View>
+                  ))}
+                </View>
+              </React.Fragment>
+            ))}
+
+            {/* Frequently asked questions, one card per topic. */}
+            {FAQ_TOPICS.map(({ topic, title }) => {
+              const faqs = FAQS.filter((faq) => topicOf(faq.question) === topic);
+              if (faqs.length === 0) return null;
+              return (
+                <React.Fragment key={topic}>
+                  <SectionTitle>{title}</SectionTitle>
+                  {renderFaqs(faqs)}
+                </React.Fragment>
+              );
+            })}
+          </>
         )}
 
-        <SectionTitle>App info</SectionTitle>
-        <View style={styles.list}>
-          <DetailRow icon="info-outline" label="Version" value={APP_VERSION} />
-          <View style={styles.divider} />
-          <DetailRow icon="smartphone" label="Device" value={deviceLabel} />
-          {user?.email ? (
-            <>
+        {!searching && (
+          <>
+            <SectionTitle>App info</SectionTitle>
+            <View style={styles.list}>
+              <DetailRow icon="info-outline" label="Version" value={APP_VERSION} />
               <View style={styles.divider} />
-              <DetailRow icon="person-outline" label="Account" value={user.email} />
-            </>
-          ) : null}
-        </View>
+              <DetailRow icon="smartphone" label="Device" value={deviceLabel} />
+              {user?.email ? (
+                <>
+                  <View style={styles.divider} />
+                  <DetailRow icon="person-outline" label="Account" value={user.email} />
+                </>
+              ) : null}
+            </View>
+          </>
+        )}
       </ScrollView>
       <SupportSheetModal
         visible={sheetVisible}
@@ -455,10 +708,39 @@ const makeStyles = (colors: ThemeColors) => ({
     borderColor: colors.borderLight,
     backgroundColor: colors.cardBg,
   },
+  // Under the header: lined up with the page content.
+  searchBoxTop: { marginHorizontal: 20, marginTop: 8, marginBottom: 0 },
+  headerIcon: {
+    width: 44,
+    height: 44,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
   searchIcon: { marginRight: 8 },
   searchInput: { flex: 1, paddingVertical: 13, color: colors.textDark, ...theme.typography.body },
   clearButton: { width: 32, height: 32, alignItems: 'center' as const, justifyContent: 'center' as const },
-  noAnswers: { alignItems: 'center' as const, paddingVertical: 16 },
+  // The typed words in results.
+  mark: { color: colors.primary, fontWeight: '700' as const },
+  // Suggested searches: the Sleep timer chips.
+  chipRow: { flexDirection: 'row' as const, flexWrap: 'wrap' as const, gap: 8 },
+  chip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    backgroundColor: colors.cardBg,
+  },
+  chipText: { ...theme.typography.badge, fontSize: 14, lineHeight: 18, color: colors.textDark },
+  resultCount: { ...theme.typography.caption, color: colors.textMuted, marginLeft: 4 },
+  // "How can we help?": the search box's look, a tap opens the search.
+  helpBar: { marginBottom: 0 },
+  helpBarText: { flex: 1, paddingVertical: 13, color: colors.placeholder, ...theme.typography.body },
+  // No results: as on Albums / Favorites.
+  empty: { alignItems: 'center' as const, paddingTop: 48, paddingHorizontal: 24 },
+  watermark: { opacity: 0.25, marginBottom: 12, alignItems: 'center' as const },
+  emptyTitle: { ...theme.typography.section, color: colors.textDark, marginBottom: 8, textAlign: 'center' as const },
+  emptySub: { ...theme.typography.body, color: colors.textMuted, textAlign: 'center' as const },
   noAnswersText: { ...theme.typography.body, color: colors.textMuted, textAlign: 'center' as const },
   noAnswersLink: { ...theme.typography.section, color: colors.primary, marginTop: 8 },
   contactTitle: { ...theme.typography.body, fontWeight: '600' as const, color: colors.textDark },

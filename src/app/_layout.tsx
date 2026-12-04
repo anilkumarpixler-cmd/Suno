@@ -10,6 +10,9 @@ import { Provider as ReduxProvider } from 'react-redux';
 import { store } from '@/store';
 import { AppProvider, useApp } from '@/Context/AppContext';
 import { AuthProvider, useAuth } from '@/Context/AuthContext';
+import { listenLoginAlertTaps, registerLoginAlertsTask } from '@/services/loginAlertNotifier';
+import { askLocationAfterLogin } from '@/services/loginLocation';
+import { requestAlertHighlight } from '@/services/alertHighlight';
 import { WelcomeSplash } from '@/components/Auth/WelcomeSplash';
 import { BottomNavigation, bottomNavigationHeight } from '@/components/Common/BottomNavigation';
 import { MiniPlayerBar } from '@/components/Common/MiniPlayerBar';
@@ -35,15 +38,18 @@ const tabRoutes: Record<string, RootScreen> = {
 
 const tabScreens = new Set<RootScreen>(Object.values(tabRoutes));
 
-const authRoutes = ['/Screen/LoginPage', '/Screen/SignupPage'];
+const authRoutes = ['/Screen/LoginPage', '/Screen/SignupPage', '/Screen/VerifyOtpPage'];
+// Forgot password: signed out from Login, or signed in from Change password (then not sent Home).
+const passwordResetRoutes = ['/Screen/ForgotPasswordPage', '/Screen/ResetPasswordPage'];
 
 function AppNavigator() {
   const pathname = usePathname();
   const { currentScreen, setCurrentScreen, narratorPickerStoryId, sleepTimerReturn } = useApp();
   const { status, welcomeName, clearWelcome, addingAccount, cancelAddAccount } = useAuth();
-  const onAuthPage = authRoutes.includes(pathname);
+  const onAuthPage = authRoutes.includes(pathname) || passwordResetRoutes.includes(pathname);
   // Signed in on Login / Signup: only while another account is being added from Profile.
-  const signedInOnAuthPage = status === 'signedIn' && onAuthPage && !addingAccount;
+  const signedInOnAuthPage =
+    status === 'signedIn' && authRoutes.includes(pathname) && !addingAccount;
   // On the wrong side of sign-in for a moment: the app starts on Home, and the move to Login (or to
   // Home after logging in) happens after the first frame.
   const redirecting = (status === 'signedOut' && !onAuthPage) || signedInOnAuthPage;
@@ -65,7 +71,32 @@ function AppNavigator() {
   // Asked after login (on Home), never over the Login / Signup pages or the welcome splash.
   const signedInView = status === 'signedIn' && !redirecting && !welcomeName && !onAuthPage;
   const notification = useNotificationPermission(signedInView);
-  useAndroidBack(currentScreen, setCurrentScreen, narratorPickerStoryId, addingAccount, sleepTimerReturn);
+  // Right after a login: Android's location question (Allow / Deny) for Login activity's city,
+  // once the notification question is over (never two dialogs at once) and its Settings pop-up
+  // isn't up.
+  useEffect(() => {
+    if (signedInView && notification.settled && !notification.prompt) void askLocationAfterLogin();
+  }, [signedInView, notification.settled, notification.prompt]);
+  // Login alerts as Android notifications: Android checks about every 15 minutes, also with Suno
+  // closed; a tap on one opens Notifications.
+  const signedIn = status === 'signedIn';
+  useEffect(() => {
+    if (!signedIn) return;
+    void registerLoginAlertsTask();
+    // The tapped login is highlighted on Notifications (phone name, time and city).
+    return listenLoginAlertTaps((loginId) => {
+      if (loginId !== null) requestAlertHighlight(loginId);
+      setCurrentScreen('Notifications');
+    });
+  }, [signedIn]);
+  useAndroidBack(
+    currentScreen,
+    setCurrentScreen,
+    narratorPickerStoryId,
+    addingAccount,
+    sleepTimerReturn,
+    status === 'signedIn',
+  );
   // Android home screen Player widget (see src/widget).
   usePlayerWidget();
   // The tab lights up on the tap itself (currentScreen changes at once), not after the new page is
@@ -147,6 +178,8 @@ function AppNavigator() {
           <Stack.Screen name="Screen/AccountEditPage" />
           <Stack.Screen name="Screen/SecurityPage" />
           <Stack.Screen name="Screen/ChangePasswordPage" />
+          <Stack.Screen name="Screen/LoginActivityPage" />
+          <Stack.Screen name="Screen/NotificationsPage" />
           <Stack.Screen name="Screen/AccountManagementPage" />
           <Stack.Screen name="Screen/DeactivateAccountPage" />
           <Stack.Screen name="Screen/DeleteAccountPage" />
@@ -159,6 +192,9 @@ function AppNavigator() {
               in by themselves. */}
           <Stack.Screen name="Screen/LoginPage" options={{ animation: 'none' }} />
           <Stack.Screen name="Screen/SignupPage" options={{ animation: 'none' }} />
+          <Stack.Screen name="Screen/VerifyOtpPage" options={{ animation: 'none' }} />
+          <Stack.Screen name="Screen/ForgotPasswordPage" options={{ animation: 'none' }} />
+          <Stack.Screen name="Screen/ResetPasswordPage" options={{ animation: 'none' }} />
         </Stack>
         </ContentBottomSpaceContext.Provider>
         {/* Hides the page being left (Home and its stories while signed out) until the new one is on. */}

@@ -11,10 +11,16 @@ const EXIT_WINDOW_MS = 2000;
 // picker goes back to Now Playing instead (see useAndroidBack).
 const BACK_TARGET: Record<Exclude<RootScreen, 'Home' | 'Login'>, RootScreen> = {
   Signup: 'Login',
+  VerifyOtp: 'Signup',
+  // Signed in (opened from Change password): back there instead (see useAndroidBack).
+  ForgotPassword: 'Login',
+  ResetPassword: 'ForgotPassword',
   Account: 'Profile',
   AccountEdit: 'Account',
   Security: 'Profile',
   ChangePassword: 'Security',
+  LoginActivity: 'Security',
+  Notifications: 'Home',
   AccountManagement: 'Account',
   DeactivateAccount: 'AccountManagement',
   DeleteAccount: 'AccountManagement',
@@ -44,9 +50,13 @@ export const useAndroidBack = (
   addingAccount = false,
   /** Sleep timer opened from Now Playing's ⋮ menu goes back there (else Profile). */
   sleepTimerReturn: RootScreen = 'Profile',
+  /** Signed in: Forgot password was opened from Change password, so Back goes there. */
+  signedIn = false,
 ) => {
   const sleepReturnRef = useRef(sleepTimerReturn);
   sleepReturnRef.current = sleepTimerReturn;
+  const signedInRef = useRef(signedIn);
+  signedInRef.current = signedIn;
   const lastPressRef = useRef(0);
   const addingAccountRef = useRef(addingAccount);
   addingAccountRef.current = addingAccount;
@@ -74,7 +84,9 @@ export const useAndroidBack = (
             ? 'NowPlaying'
             : screen === 'SleepTimer'
               ? sleepReturnRef.current
-              : BACK_TARGET[screen];
+              : screen === 'ForgotPassword' && signedInRef.current && !addingAccountRef.current
+                ? 'ChangePassword'
+                : BACK_TARGET[screen];
         navigateRef.current(target);
         return true;
       }

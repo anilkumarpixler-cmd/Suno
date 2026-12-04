@@ -3,6 +3,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { showToast } from '../components/Common/Toast';
+import { UserAvatar } from '../components/Common/UserAvatar';
 import { APP_NAME, shareFooter } from '../constants/appInfo';
 import { theme, ThemeColors } from '../Theme/Index';
 import { useAppTheme, useThemedStyles } from '../Theme/ThemeProvider';
@@ -14,15 +15,16 @@ type ProfileCardModalProps = {
   visible: boolean;
   name: string;
   email: string;
+  /** The profile photo's server path, if any (else the first letter). */
+  avatarPath?: string | null;
   onClose: () => void;
 };
 
 /** Profile → Share profile: the account's card (initial, name, email), shared as text through the
  * phone's share sheet (React Native's own Share: no native module, no rebuild). */
-export const ProfileCardModal = ({ visible, name, email, onClose }: ProfileCardModalProps) => {
+export const ProfileCardModal = ({ visible, name, email, avatarPath, onClose }: ProfileCardModalProps) => {
   const styles = useThemedStyles(makeStyles);
   const { colors, gradients } = useAppTheme();
-  const initial = (name || email || '?').charAt(0).toUpperCase();
 
   const handleShare = async () => {
     const lines = [name, email].filter(Boolean).join('\n');
@@ -60,9 +62,7 @@ export const ProfileCardModal = ({ visible, name, email, onClose }: ProfileCardM
             style={styles.cardGradient}
             pointerEvents="none"
           />
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>{initial}</Text>
-          </View>
+          <UserAvatar user={{ name, email, avatarPath }} style={styles.avatar} textStyle={styles.avatarText} />
           <Text style={styles.name} numberOfLines={1}>
             {name}
           </Text>

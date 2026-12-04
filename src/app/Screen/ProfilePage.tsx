@@ -1,13 +1,16 @@
 import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { TopSafeView } from '@/components/Common/TopSafeView';
 import { ActiveDot } from '@/components/Common/ActiveDot';import { Header } from '@/components/Common/header';
+import { UserAvatar } from '@/components/Common/UserAvatar';
 import { ConnectionState, useApp, VoicesStatus } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
 import { APP_VERSION } from '@/constants/appInfo';
 import { useAccountSwitcher } from '@/hooks/useAccountSwitcher';
+import { type AvatarOrigin, AvatarViewerModal } from '@/modal/avatarViewerModal';
 import { ConfirmModal } from '@/modal/confirmModal';
 import { formatDays, formatTime, SleepModeSettings } from '@/services/sleepMode';
 import { accents, theme, ThemeColors } from '@/Theme/Index';
@@ -60,38 +63,75 @@ interface ProfileCardProps {
   /** Second line under the name (the signed-in user's email). */
   detail: string;
   avatar: string;
+  /** The profile photo's server path, if any (else the first letter `avatar`). */
+  avatarPath?: string | null;
   onEdit: () => void;
 }
 
-export const ProfileCard: React.FC<ProfileCardProps> = ({ name, detail, avatar, onEdit }) => {
+export const ProfileCard: React.FC<ProfileCardProps> = ({ name, detail, avatar, avatarPath, onEdit }) => {
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
+  // Long press on the avatar (only with a photo): the photo full size, growing out of the avatar.
+  const [viewing, setViewing] = useState(false);
+  const [origin, setOrigin] = useState<AvatarOrigin | null>(null);
+  const avatarRef = useRef<View>(null);
+  const openPhoto = () => {
+    const avatarView = avatarRef.current;
+    if (!avatarView) {
+      setOrigin(null);
+      setViewing(true);
+      return;
+    }
+    avatarView.measureInWindow((x, y, width, height) => {
+      setOrigin(width > 0 ? { x, y, width, height } : null);
+      setViewing(true);
+    });
+  };
 
   return (
     <View style={styles.profileCard}>
-      {/* The avatar row opens the account page (My account). */}
-      <Pressable
-        style={styles.profileRow}
-        onPress={onEdit}
-        accessibilityRole="button"
-        accessibilityLabel={`${name}, open account details`}>
-        <View style={styles.avatarCircle}>
-          <Text style={styles.avatar}>{avatar}</Text>
-          {/* The account in use (as on Home's avatar). */}
-          <ActiveDot size={14} ringColor={colors.cardBg} />
-        </View>
-        <View style={styles.profileDetails}>
-          <Text style={styles.profileName} numberOfLines={1}>
-            {name}
-          </Text>
-          <Text style={styles.profileAge} numberOfLines={1}>
-            {detail}
-          </Text>
-        </View>
-        <View style={styles.editButton}>
-          <MaterialIcons name="chevron-right" size={24} color={colors.textDark} />
-        </View>
-      </Pressable>
+      {/* The avatar row opens the account page (My account). Two buttons side by side, never one
+          inside the other: on web each Pressable is a real <button>, and a button inside a button
+          is an error. */}
+      <View style={styles.profileRow}>
+        <Pressable
+          ref={avatarRef}
+          onPress={onEdit}
+          onLongPress={avatarPath ? openPhoto : undefined}
+          delayLongPress={350}
+          accessibilityRole="button"
+          accessibilityLabel="Profile photo, open account details"
+          accessibilityHint={avatarPath ? 'Long press to see your photo' : undefined}>
+          <UserAvatar user={{ name: avatar, avatarPath }} style={styles.avatarCircle} textStyle={styles.avatar}>
+            {/* The account in use (as on Home's avatar). */}
+            <ActiveDot size={14} ringColor={colors.cardBg} />
+          </UserAvatar>
+        </Pressable>
+        <Pressable
+          style={styles.profileDetailsRow}
+          onPress={onEdit}
+          accessibilityRole="button"
+          accessibilityLabel={`${name}, open account details`}>
+          <View style={styles.profileDetails}>
+            <Text style={styles.profileName} numberOfLines={1}>
+              {name}
+            </Text>
+            <Text style={styles.profileAge} numberOfLines={1}>
+              {detail}
+            </Text>
+          </View>
+          <View style={styles.editButton}>
+            <MaterialIcons name="chevron-right" size={24} color={colors.textDark} />
+          </View>
+        </Pressable>
+      </View>
+      <AvatarViewerModal
+        visible={viewing}
+        name={name}
+        avatarPath={avatarPath}
+        origin={origin}
+        onClose={() => setViewing(false)}
+      />
     </View>
   );
 };
@@ -178,7 +218,7 @@ export const ProfileScreen: React.FC = () => {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <TopSafeView style={styles.container}>
       <Header title="Profile" showBack onBack={() => setCurrentScreen('Home')} />
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]}
@@ -187,6 +227,7 @@ export const ProfileScreen: React.FC = () => {
           name={name}
           detail={user?.email ?? ''}
           avatar={name.charAt(0).toUpperCase()}
+          avatarPath={user?.avatarPath}
           onEdit={() => setCurrentScreen('Account')}
         />
         <SectionTitle>Settings</SectionTitle>
@@ -244,7 +285,7 @@ export const ProfileScreen: React.FC = () => {
         onCancel={() => setLogoutVisible(false)}
         onConfirm={handleLogout}
       />
-    </SafeAreaView>
+    </TopSafeView>
   );
 };
 
@@ -290,7 +331,15 @@ const makeStyles = (colors: ThemeColors) => ({
     justifyContent: 'center' as const,
   },
   avatar: { fontSize: 27 ,color: colors.primary,fontWeight: 'bold' as const},
-  profileDetails: { flex: 1, marginLeft: 14 },
+  // Name, email and chevron: the rest of the row (full height, so the whole row stays tappable).
+  profileDetailsRow: {
+    flex: 1,
+    alignSelf: 'stretch' as const,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    marginLeft: 14,
+  },
+  profileDetails: { flex: 1 },
   profileName: { ...theme.typography.cardTitle, color: colors.textDark },
   profileAge: { ...theme.typography.body, color: colors.textMuted, marginTop: 4 },
   editButton: {

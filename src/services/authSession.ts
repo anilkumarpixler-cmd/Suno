@@ -5,6 +5,11 @@ import {
   changePasswordRequest,
   deactivateRequest,
   deleteAccountRequest,
+  loginHistoryRequest,
+  loginLocationRequest,
+  removeAvatarRequest,
+  uploadAvatarRequest,
+  logoutLoginsRequest,
   logoutRequest,
   refreshRequest,
   updateProfileRequest,
@@ -192,8 +197,26 @@ export const deactivateAccount = () => sendAsActive((token) => deactivateRequest
 
 /** My account → Delete account on the server, after checking the password: deleted after 7 days
  * unless the user logs in again. Returns that time (ISO). Throws an AuthError (400: wrong password). */
-export const deleteAccount = (password: string) =>
-  sendAsActive((token) => deleteAccountRequest(token, password));
+export const deleteAccount = (password: string, reason: string, otherText?: string) =>
+  sendAsActive((token) => deleteAccountRequest(token, password, reason, otherText));
+
+/** Security → Login activity: the active account's own logins on every phone (the server's list). */
+export const getServerLoginHistory = () => sendAsActive((token) => loginHistoryRequest(token));
+
+/** Logs these logins out (Recent logins → Select → Log out). True when this phone's login was one
+ * of them: the caller then logs out here too. */
+export const logoutServerLogins = (loginIds: number[]) =>
+  sendAsActive((token) => logoutLoginsRequest(token, loginIds));
+
+/** My account → the active account's profile photo: upload one (a local file) or remove it.
+ * Returns the account as the server saved it. */
+export const uploadAvatar = (uri: string, type?: string) =>
+  sendAsActive((token) => uploadAvatarRequest(token, uri, type));
+export const removeAvatar = () => sendAsActive((token) => removeAvatarRequest(token));
+
+/** After login, location allowed: this login's city for Login activity. */
+export const sendLoginLocation = (location: string) =>
+  sendAsActive((token) => loginLocationRequest(token, location));
 
 /** Cancels a refresh token on the server (log out). Offline it simply runs out there. */
 export const revokeOnServer = (refreshToken: string | undefined) => {

@@ -12,10 +12,12 @@ import { Category, Story } from '@/Types';
 import { STORY_TYPES } from '@/services/storySpeech';
 import { borderRadius, spacing, theme, ThemeColors } from '@/Theme/Index';
 import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { TopSafeView } from '@/components/Common/TopSafeView';
 import { ConfirmModal } from '@/modal/confirmModal';
 import { showToast } from '@/components/Common/Toast';
 import { useAccountSwitcher } from '@/hooks/useAccountSwitcher';
+import { useLoginAlerts } from '@/hooks/useLoginAlerts';
+import { UserAvatar } from '@/components/Common/UserAvatar';
 
 /** The greeting for an hour of the phone's local time (night suits a bedtime-stories app). */
 const greetingFor = (hour: number) => {
@@ -74,6 +76,8 @@ export const HomeScreen: React.FC = () => {
   const firstName = user?.name?.trim().split(/\s+/)[0] ?? '';
   // Long press on the avatar: the accounts saved on this phone.
   const { openSwitcher, switcher } = useAccountSwitcher();
+  // 🔔: new logins of this account on other phones (Notifications).
+  const { count: alertCount } = useLoginAlerts();
   const { gradients, colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
   const [selectedCategory, setSelectedCategory] = useState<Category>('All');
@@ -118,9 +122,28 @@ export const HomeScreen: React.FC = () => {
     : filteredStories;
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <TopSafeView style={styles.container}>
       <Header
         rightElement={
+          <View style={styles.headerRight}>
+          {/* Login alerts: a badge with how many are waiting. */}
+          <TouchableOpacity
+            style={styles.bellBtn}
+            onPress={() => setCurrentScreen('Notifications')}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={alertCount > 0 ? `Notifications, ${alertCount} new` : 'Notifications'}>
+            <MaterialIcons
+              name={alertCount > 0 ? 'notifications' : 'notifications-none'}
+              size={26}
+              color={colors.textDark}
+            />
+            {alertCount > 0 ? (
+              <View style={styles.bellBadge} pointerEvents="none">
+                <Text style={styles.bellBadgeText}>{alertCount > 9 ? '9+' : alertCount}</Text>
+              </View>
+            ) : null}
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.avatarBtn}
             onPress={() => setCurrentScreen('Profile')}
@@ -132,15 +155,16 @@ export const HomeScreen: React.FC = () => {
             onAccessibilityAction={(event) => {
               if (event.nativeEvent.actionName === 'longpress') openSwitcher();
             }}>
-            {/* The first letter only: the whole name doesn't fit the small circle. */}
-            {user?.name ? (
-              <Text style={styles.avatarText}>{user.name.charAt(0).toUpperCase()}</Text>
+            {/* The profile photo, else the first letter only (the whole name doesn't fit). */}
+            {user?.name || user?.avatarPath ? (
+              <UserAvatar user={user} style={styles.avatarFill} textStyle={styles.avatarText} />
             ) : (
               <MaterialIcons name="person" size={22} color={colors.textDark} />
             )}
             {/* The account in use. */}
             {user ? <ActiveDot size={11} ringColor={colors.background} /> : null}
           </TouchableOpacity>
+          </View>
         }
       />
       <FlatList
@@ -274,7 +298,7 @@ export const HomeScreen: React.FC = () => {
         onConfirm={handleConfirmDelete}
       />
       {switcher}
-    </SafeAreaView>
+    </TopSafeView>
   );
 };
 
@@ -285,6 +309,29 @@ const makeStyles = (colors: ThemeColors) => ({
   // The bottom space comes from useContentBottomSpace (follows the mini player).
   // flexGrow: the loader can fill the space left under the header and sit in its middle.
   scrollContent: { padding: spacing.md, flexGrow: 1 },
+  // The bell, then the avatar.
+  headerRight: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10 },
+  bellBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  bellBadge: {
+    position: 'absolute' as const,
+    top: 1,
+    right: 0,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    backgroundColor: colors.danger,
+    borderWidth: 2,
+    borderColor: colors.background,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  bellBadgeText: { fontSize: 10, lineHeight: 12, fontWeight: '700' as const, color: colors.onPrimary },
   avatarBtn: {
     width: 36,
     height: 36,
@@ -294,6 +341,14 @@ const makeStyles = (colors: ThemeColors) => ({
     justifyContent: 'center' as const,
   },
   avatarText: { fontSize: 17, fontWeight: '700' as const, color: colors.textDark },
+  // The photo / letter fills the round button.
+  avatarFill: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
   heroCard: {
     minHeight: 180,
     borderRadius: borderRadius.card,

@@ -71,7 +71,8 @@ export const DeleteAccountScreen: React.FC = () => {
     setConfirmVisible(false);
     setError(undefined);
     setChecking(true);
-    deleteAccount(password)
+    // canSubmit: a reason is chosen (Other: with its text).
+    deleteAccount(password, reason as string, reason === OTHER ? otherText.trim() : undefined)
       .then((deleteAfter) => {
         logoutCurrent(
           deleteAfter

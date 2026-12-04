@@ -8,6 +8,7 @@ import { showToast } from '@/components/Common/Toast';
 import { useApp } from '@/Context/AppContext';
 import { AuthError } from '@/services/authApi';
 import { changePassword } from '@/services/authSession';
+import { setPendingEmail } from '@/services/pendingSignup';
 import { theme, ThemeColors } from '@/Theme/Index';
 import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
 import { makeFormPageStyles } from './AccountEditPage';
@@ -95,12 +96,13 @@ export const ChangePasswordScreen: React.FC = () => {
               }}
               error={errors.current}
             />
-            {/* No password reset on the server yet: the link only explains that (as on Login). */}
+            {/* Forgot password: a reset code to this account's email (as on Login). */}
             <View style={styles.forgotRow}>
               <Pressable
-                onPress={() =>
-                  showToast('Password reset is not available yet. Please contact support.', 'info')
-                }
+                onPress={() => {
+                  setPendingEmail(null);
+                  setCurrentScreen('ForgotPassword');
+                }}
                 hitSlop={10}
                 accessibilityRole="link"
                 accessibilityLabel="Forgot password?">

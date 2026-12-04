@@ -4,11 +4,14 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { theme, ThemeColors } from '../../Theme/Index';
 import { useAppTheme, useThemedStyles } from '../../Theme/ThemeProvider';
 import { DraggableSheet } from './DraggableSheet';
+import { UserAvatar } from './UserAvatar';
 
 type ProfileMoreMenuProps = {
   /** Shown at the top of the sheet (the account the actions are for). */
   name: string;
   email: string;
+  /** The profile photo's server path, if any (else the first letter). */
+  avatarPath?: string | null;
   onShare: () => void;
   /** Opens the account's QR code (a contact card to scan). */
   onShowQr: () => void;
@@ -21,6 +24,7 @@ type ProfileMoreMenuProps = {
 export const ProfileMoreMenu: React.FC<ProfileMoreMenuProps> = ({
   name,
   email,
+  avatarPath,
   onShare,
   onShowQr,
   iconColor,
@@ -29,7 +33,6 @@ export const ProfileMoreMenu: React.FC<ProfileMoreMenuProps> = ({
   const { colors } = useAppTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = () => setMenuOpen(false);
-  const initial = (name || email || '?').charAt(0).toUpperCase();
 
   return (
     <>
@@ -53,9 +56,7 @@ export const ProfileMoreMenu: React.FC<ProfileMoreMenuProps> = ({
           <>
             {/* The account this menu is for. */}
             <View style={styles.accountRow}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{initial}</Text>
-              </View>
+              <UserAvatar user={{ name, email, avatarPath }} style={styles.avatar} textStyle={styles.avatarText} />
               <View style={styles.accountText}>
                 <Text style={styles.accountName} numberOfLines={1}>
                   {name}

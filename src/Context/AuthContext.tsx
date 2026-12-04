@@ -3,13 +3,19 @@ import { AuthReply, AuthUser, loginRequest, signupRequest } from '../services/au
 import {
   onSessionExpired,
   onTokensRefreshed,
+  removeAvatar,
   revokeOnServer,
   setSessions,
   updateProfile,
+  uploadAvatar,
 } from '../services/authSession';
 import { showToast } from '../components/Common/Toast';
 import { setVoiceOwner } from '../services/deviceId';
+import { markJustLoggedIn } from '../services/loginLocation';
+import { setPendingEmail } from '../services/pendingSignup';
+import { preloadAvatar } from '../components/Common/UserAvatar';
 import { EMPTY_VAULT, readVault, Vault, writeVault } from '../storage/authVault';
+import { addLogin, markLoggedOut } from '../storage/loginHistory';
 
 /** Accounts kept on one phone. */
 export const MAX_ACCOUNTS = 5;
@@ -24,16 +30,22 @@ type AuthContextValue = {
   /** `reactivate`: the user agreed to reactivate a deactivated account (a first try is refused
    * with an AuthError of status 409). */
   login: (email: string, password: string, reactivate?: boolean) => Promise<void>;
-  /** Creates the account; the server signs it in straight away. */
+  /** Creates the account without signing in (next: Verify email, then Login with the email). */
   signup: (name: string, email: string, password: string) => Promise<void>;
   /** Logs out of the active account only: the next saved one becomes active, if any (returned);
    * with none left the app is signed out. */
   logout: () => Promise<AuthUser | null>;
+  /** Security → Login activity: logs these saved accounts out of this phone. If the active one is
+   * among them, the next remaining account becomes active (returned); none left: signed out. */
+  logoutAccounts: (userIds: number[]) => Promise<AuthUser | null>;
   /** Makes a saved account the active one, without a password. */
   switchAccount: (userId: number) => Promise<void>;
   /** Edit account: a new name for the active account, saved on the server (PATCH /auth/me) and
    * then on this phone. Throws (AuthError) when the server can't save it. */
   renameAccount: (name: string) => Promise<void>;
+  /** My account → profile photo: a local photo file to upload, or null to remove it. Saved on the
+   * server, then shown in every avatar. Throws (AuthError) when the server can't save it. */
+  setAvatar: (photo: { uri: string; type?: string } | null) => Promise<void>;
   /** Login / Signup are open from Profile to add another account (the current one stays in). */
   addingAccount: boolean;
   /** False when the phone already keeps MAX_ACCOUNTS accounts. */
@@ -64,6 +76,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSessions(vault.sessions, active?.user.id ?? null);
     setVoiceOwner(active?.user.id ?? null);
     setAccounts(vault.sessions.map((session) => session.user));
+    // The photos ready in memory before any screen draws an avatar (no flicker on first show).
+    vault.sessions.forEach((session) => preloadAvatar(session.user));
     setUser(active?.user ?? null);
     setStatus(active ? 'signedIn' : 'signedOut');
     return active?.user ?? null;
@@ -98,14 +112,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // A refresh saved new tokens: kept here too, so a later save never writes back the old,
     // now cancelled refresh token.
-    const offRefreshed = onTokensRefreshed((userId, tokens) => {
+    const offRefreshed = onTokensRefreshed((userId, tokens, freshUser) => {
       const vault = vaultRef.current;
+      const before = vault.sessions.find((session) => session.user.id === userId)?.user;
+      // The server's account (a new name or photo from another phone) comes along with a refresh.
+      const changed =
+        Boolean(freshUser && before) &&
+        (freshUser?.name !== before?.name || (freshUser?.avatarPath ?? null) !== (before?.avatarPath ?? null));
       vaultRef.current = {
         ...vault,
         sessions: vault.sessions.map((session) =>
-          session.user.id === userId ? { ...session, ...tokens } : session,
+          session.user.id === userId
+            ? { ...session, ...tokens, user: changed && freshUser ? { ...session.user, ...freshUser } : session.user }
+            : session,
         ),
       };
+      // Saved and shown at once, so every avatar and name follows.
+      if (changed) void apply(vaultRef.current);
     });
     // The server ended this login (refresh token expired or cancelled): it is removed like a
     // log out. The active one: the next saved account takes over, else the Login screen shows.
@@ -114,6 +137,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!vault.sessions.some((session) => session.user.id === userId)) return;
       const rest = vault.sessions.filter((session) => session.user.id !== userId);
       const activeId = vault.activeId === userId ? rest[0]?.user.id ?? null : vault.activeId;
+      void markLoggedOut([userId]);
       void apply({ activeId, sessions: rest }, [userId]);
     });
     return () => {
@@ -127,12 +151,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     /** Keeps the login the server just made and makes it the active account. */
     const signIn = async ({ tokens, user: current }: AuthReply) => {
       const others = vaultRef.current.sessions.filter((session) => session.user.id !== current.id);
+      // The same account logged in again here: its earlier login on this phone ends on the server,
+      // so Login activity doesn't keep showing it as active.
+      const earlier = vaultRef.current.sessions.find((session) => session.user.id === current.id);
+      if (earlier && earlier.refreshToken !== tokens.refreshToken) revokeOnServer(earlier.refreshToken);
       if (others.length >= MAX_ACCOUNTS) {
         revokeOnServer(tokens.refreshToken);
         throw new Error(`Up to ${MAX_ACCOUNTS} accounts. Log out of one first.`);
       }
       // Already saved: its tokens are replaced and it moves to the top.
       await apply({ activeId: current.id, sessions: [{ ...tokens, user: current }, ...others] });
+      // Security → Login activity → Recent logins.
+      void addLogin(current);
+      // Home then asks for location (Allow / Deny) for this login's city.
+      markJustLoggedIn(current.id);
       setWelcomeName(current.name);
       setAddingAccount(false);
     };
@@ -153,18 +185,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       },
       signup: async (name, email, password) => {
-        await signIn(await signupRequest(name.trim(), email.trim().toLowerCase(), password));
+        const address = email.trim().toLowerCase();
+        const reply = await signupRequest(name.trim(), address, password);
+        // Signup → Verify email → Login: not signed in here. The tokens the server sends are never
+        // kept, and its login ends at once (no stray login in Login activity).
+        revokeOnServer(reply.tokens.refreshToken);
+        setPendingEmail(address);
       },
       logout: async () => {
         const { activeId, sessions } = vaultRef.current;
         const leaving = sessions.find((session) => session.user.id === activeId);
         const rest = sessions.filter((session) => session.user.id !== activeId);
         revokeOnServer(leaving?.refreshToken);
+        if (activeId !== null) void markLoggedOut([activeId]);
         setWelcomeName(null);
         setAddingAccount(false);
         return apply(
           { activeId: rest[0]?.user.id ?? null, sessions: rest },
           activeId === null ? [] : [activeId],
+        );
+      },
+      logoutAccounts: async (userIds) => {
+        const vault = vaultRef.current;
+        const leaving = vault.sessions.filter((session) => userIds.includes(session.user.id));
+        if (leaving.length === 0) return show(vault);
+        const rest = vault.sessions.filter((session) => !userIds.includes(session.user.id));
+        // Each login is cancelled on the server (the existing /auth/logout), as Log out does.
+        leaving.forEach((session) => revokeOnServer(session.refreshToken));
+        void markLoggedOut(leaving.map((session) => session.user.id));
+        const activeLeaves = vault.activeId !== null && userIds.includes(vault.activeId);
+        if (activeLeaves) {
+          setWelcomeName(null);
+          setAddingAccount(false);
+        }
+        return apply(
+          { activeId: activeLeaves ? rest[0]?.user.id ?? null : vault.activeId, sessions: rest },
+          leaving.map((session) => session.user.id),
         );
       },
       switchAccount: async (userId) => {
@@ -182,6 +238,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ...vault,
           sessions: vault.sessions.map((session) =>
             session.user.id === saved.id ? { ...session, user: { ...session.user, name: saved.name } } : session,
+          ),
+        });
+      },
+      setAvatar: async (photo) => {
+        // On the server first (throws when it can't be), then every avatar on this phone shows it.
+        const saved = photo ? await uploadAvatar(photo.uri, photo.type) : await removeAvatar();
+        const vault = vaultRef.current;
+        await apply({
+          ...vault,
+          sessions: vault.sessions.map((session) =>
+            session.user.id === saved.id
+              ? { ...session, user: { ...session.user, avatarPath: saved.avatarPath ?? null } }
+              : session,
           ),
         });
       },

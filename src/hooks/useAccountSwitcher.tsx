@@ -12,7 +12,7 @@ import type { AuthUser } from '../services/authApi';
  */
 export const useAccountSwitcher = () => {
   const { setCurrentScreen, closePlayer } = useApp();
-  const { user, accounts, switchAccount, startAddAccount, logout } = useAuth();
+  const { user, accounts, switchAccount, startAddAccount, logout, logoutAccounts: logoutMany } = useAuth();
   const [visible, setVisible] = useState(false);
 
   const name = user?.name || 'this account';
@@ -39,6 +39,24 @@ export const useAccountSwitcher = () => {
         `${doneMessage ?? `Logged out of ${leaving}.`} Now using ${next.name}.`,
         'success',
       );
+      setCurrentScreen('Profile');
+    });
+  };
+
+  // Security → Login activity: several accounts at once. The one in use among them: the story
+  // stops, then the next saved account is active (back on Profile) or, with none left, Login.
+  const logoutAccounts = (ids: number[]) => {
+    const activeLeaves = user !== null && ids.includes(user.id);
+    if (activeLeaves) closePlayer();
+    const count = ids.length;
+    const done = count === 1 ? 'Logged out of 1 account.' : `Logged out of ${count} accounts.`;
+    return logoutMany(ids).then((next) => {
+      // The one in use stays, or none is left (the app goes to Login by itself).
+      if (!activeLeaves || !next) {
+        showToast(done, 'success');
+        return;
+      }
+      showToast(`${done} Now using ${next.name}.`, 'success');
       setCurrentScreen('Profile');
     });
   };
@@ -72,5 +90,12 @@ export const useAccountSwitcher = () => {
     />
   );
 
-  return { openSwitcher: () => setVisible(true), addAccount, switcher, logoutCurrent, logoutMessage };
+  return {
+    openSwitcher: () => setVisible(true),
+    addAccount,
+    switcher,
+    logoutCurrent,
+    logoutAccounts,
+    logoutMessage,
+  };
 };

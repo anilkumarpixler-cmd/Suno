@@ -19,11 +19,21 @@ export type NotificationPrompt = 'settings' | null;
  */
 export const useNotificationPermission = (enabled: boolean) => {
   const [prompt, setPrompt] = useState<NotificationPrompt>(null);
+  // The notification step is over (asked, answered or not needed): the next system dialog
+  // (location after a login) may come now, never on top of this one.
+  const [settled, setSettled] = useState(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
-    if (!enabled || !needsRuntimePermission()) return;
+    if (!enabled) {
+      setSettled(false);
+      return;
+    }
+    if (!needsRuntimePermission()) {
+      setSettled(true);
+      return;
+    }
     const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
 
     const run = async () => {
@@ -41,6 +51,8 @@ export const useNotificationPermission = (enabled: boolean) => {
         if (mountedRef.current) setPrompt('settings');
       } catch {
         // Permission APIs can fail on unusual devices; playback still works without it.
+      } finally {
+        if (mountedRef.current) setSettled(true);
       }
     };
 
@@ -57,5 +69,5 @@ export const useNotificationPermission = (enabled: boolean) => {
 
   const dismiss = () => setPrompt(null);
 
-  return { prompt, openSettings, dismiss };
+  return { prompt, openSettings, dismiss, settled };
 };

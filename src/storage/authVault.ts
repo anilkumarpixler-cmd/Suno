@@ -56,6 +56,7 @@ const toUser = (saved: AuthUser & { username?: string }): AuthUser => ({
   id: saved.id,
   name: saved.name ?? saved.username ?? '',
   email: saved.email,
+  avatarPath: saved.avatarPath ?? null,
 });
 
 const readLegacy = async (): Promise<SavedSession | null> => {

@@ -2,6 +2,7 @@ import { Pressable, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ActiveDot } from '../components/Common/ActiveDot';
 import { DraggableSheet } from '../components/Common/DraggableSheet';
+import { UserAvatar } from '../components/Common/UserAvatar';
 import type { AuthUser } from '../services/authApi';
 import { theme, ThemeColors } from '../Theme/Index';
 import { useAppTheme, useThemedStyles } from '../Theme/ThemeProvider';
@@ -55,10 +56,9 @@ export const AccountSwitcherModal = ({
                 accessibilityRole="button"
                 accessibilityState={{ selected: current }}
                 accessibilityLabel={current ? `${label}, current account` : `Switch to ${label}`}>
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>{label.charAt(0).toUpperCase()}</Text>
+                <UserAvatar user={account} style={styles.avatar} textStyle={styles.avatarText}>
                   {current ? <ActiveDot size={13} ringColor={colors.cardBg} /> : null}
-                </View>
+                </UserAvatar>
                 <View style={styles.details}>
                   <Text style={styles.name} numberOfLines={1}>
                     {label}

@@ -84,3 +84,7 @@ yarn-error.*
 *.tsbuildinfo
 
 # @end expo-cli
+# Ai ignore
+.claude/
+.vscode/
+.cursor/

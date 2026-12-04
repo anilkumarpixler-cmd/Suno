@@ -12,7 +12,7 @@ import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
 import { StoryLanguage } from '@/Types';
 import { STORY_ALBUMS } from '@/Data/albums';
 import { mapStoryTypeToCategory, STORY_TYPES } from '@/services/storySpeech';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { TopSafeView } from '@/components/Common/TopSafeView';
 import { showToast } from '@/components/Common/Toast';
 import { ConfirmModal } from '@/modal/confirmModal';
 
@@ -242,7 +242,7 @@ export const CreateStoryScreen: React.FC = () => {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <TopSafeView style={styles.container}>
       <Header showBack onBack={() => setCurrentScreen('Home')} title="Create a Story" />
 
       {/* Pads by only the part of the screen the keyboard covers (edge-to-edge draws it over the app). */}
@@ -373,7 +373,7 @@ export const CreateStoryScreen: React.FC = () => {
         cancelLabel="OK"
         onCancel={() => setDuplicateTitle(null)}
       />
-    </SafeAreaView>
+    </TopSafeView>
   );
 };
 

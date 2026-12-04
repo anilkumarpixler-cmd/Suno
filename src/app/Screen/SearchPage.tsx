@@ -2,7 +2,7 @@
 import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { TopSafeView } from '@/components/Common/TopSafeView';
 import { Header } from '@/components/Common/header';
 import { StoryCard } from '@/components/Common/Home/StoryCart';
 import { BouncingDots } from '@/components/Common/BouncingDots';
@@ -137,7 +137,7 @@ export const SearchScreen: React.FC = () => {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <TopSafeView style={styles.container}>
       <Header title="Search" showBack onBack={() => setCurrentScreen('Home')} />
 
       <View style={styles.searchBox}>
@@ -293,7 +293,7 @@ export const SearchScreen: React.FC = () => {
           />
         )}
       />
-    </SafeAreaView>
+    </TopSafeView>
   );
 };
 

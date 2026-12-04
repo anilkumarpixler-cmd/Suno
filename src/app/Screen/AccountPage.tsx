@@ -1,15 +1,20 @@
 import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import React, { useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ActiveDot } from '@/components/Common/ActiveDot';
 import { Header } from '@/components/Common/header';
 import { ProfileMoreMenu } from '@/components/Common/ProfileMoreMenu';
+import { showToast } from '@/components/Common/Toast';
+import { UserAvatar } from '@/components/Common/UserAvatar';
+import { askCameraPermission, AvatarCameraModal, cameraAvailable } from '@/modal/avatarCameraModal';
+import { AvatarPhotoSheet } from '@/modal/avatarPhotoSheet';
 import { ProfileCardModal } from '@/modal/profileCardModal';
+import { AuthError } from '@/services/authApi';
+import { askGalleryPermission, galleryAvailable, pickAvatarFromGallery } from '@/services/avatarGallery';
 import { ProfileQrModal } from '@/modal/profileQrModal';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
@@ -44,8 +49,8 @@ export const DetailRow: React.FC<{
   );
 };
 
-/** An icon in a round badge: the colour at ~12% behind it. */
-const IconBadge: React.FC<{ icon: keyof typeof MaterialIcons.glyphMap; color: string }> = ({
+/** An icon in a round badge: the colour at ~12% behind it. (Also About's feature rows.) */
+export const IconBadge: React.FC<{ icon: keyof typeof MaterialIcons.glyphMap; color: string }> = ({
   icon,
   color,
 }) => {
@@ -92,7 +97,7 @@ export const AccountScreen: React.FC = () => {
   // Ends above the floating mini player while it shows, else a small gap.
   const bottomSpace = useContentBottomSpace();
   const { setCurrentScreen } = useApp();
-  const { user } = useAuth();
+  const { user, setAvatar } = useAuth();
   // The same Log out as Profile: only this account; with another saved it becomes active and the
   // app goes back to Profile, so this page never shows the next person's details.
   const { logoutCurrent, logoutMessage } = useAccountSwitcher();
@@ -114,10 +119,62 @@ export const AccountScreen: React.FC = () => {
   const [qrVisible, setQrVisible] = useState(false);
   const name = user?.name || '';
   const initial = (name || user?.email || '?').charAt(0).toUpperCase();
+  // Avatar tap: the photo sheet, Suno's camera, the remove confirm, and the upload's spinner.
+  const [photoSheetVisible, setPhotoSheetVisible] = useState(false);
+  const [cameraVisible, setCameraVisible] = useState(false);
+  const [removeVisible, setRemoveVisible] = useState(false);
+  // Camera refused with "Don't ask again": the Open Settings pop-up.
+  const [cameraBlockedVisible, setCameraBlockedVisible] = useState(false);
+  // Photos refused with "Don't allow" for good: the same Open Settings pop-up for the gallery.
+  const [galleryBlockedVisible, setGalleryBlockedVisible] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   const handleLogout = () => {
     setLogoutVisible(false);
     logoutCurrent();
+  };
+
+  /** Saves the photo (or null: removes it) on the server; every avatar follows. */
+  const savePhoto = (photo: { uri: string; type?: string } | null) => {
+    setUploading(true);
+    setAvatar(photo)
+      .then(() => showToast(photo ? 'Profile photo updated' : 'Profile photo removed', 'success'))
+      .catch((error: unknown) =>
+        showToast(
+          error instanceof AuthError && error.status === 0
+            ? 'No internet. Try again.'
+            : photo
+              ? "Couldn't upload. Try again."
+              : "Couldn't remove the photo. Try again.",
+          'error',
+        ),
+      )
+      .finally(() => setUploading(false));
+  };
+
+  const handleTakePhoto = async () => {
+    // An APK built before the camera was added: say so, never crash.
+    if (!cameraAvailable) return showToast('Update Suno to add a photo', 'info');
+    const permission = await askCameraPermission();
+    // Refused for good: Android won't ask again, so offer Suno's page in Settings.
+    if (permission === 'blocked') return setCameraBlockedVisible(true);
+    if (permission === 'denied') return showToast('Allow the camera to take a photo', 'error');
+    setCameraVisible(true);
+  };
+
+  const handleChooseFromGallery = async () => {
+    if (!galleryAvailable) return showToast('Update Suno to add a photo', 'info');
+    // Android's "Allow access to photos?" first (Allow all / Select photos / Don't allow).
+    const permission = await askGalleryPermission();
+    // Refused for good: Android won't ask again, so offer Suno's page in Settings.
+    if (permission === 'blocked') return setGalleryBlockedVisible(true);
+    if (permission === 'denied') return showToast('Allow photos to choose a profile photo', 'error');
+    try {
+      const picked = await pickAvatarFromGallery();
+      if (picked) savePhoto(picked);
+    } catch {
+      showToast("Couldn't open your photos. Try again.", 'error');
+    }
   };
 
   return (
@@ -141,6 +198,7 @@ export const AccountScreen: React.FC = () => {
                 <ProfileMoreMenu
                   name={name || user.email || 'Your account'}
                   email={user.email ?? ''}
+                  avatarPath={user.avatarPath}
                   onShare={() => setShareVisible(true)}
                   onShowQr={() => setQrVisible(true)}
                   iconColor={colors.onPrimary}
@@ -149,15 +207,29 @@ export const AccountScreen: React.FC = () => {
             }
           />
           <View style={styles.profileHeader}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{initial}</Text>
-              {/* The account in use (as on Home and Profile), on the circle's edge. */}
-              {user ? (
-                <View style={styles.dotSpot} pointerEvents="none">
-                  <ActiveDot size={22} ringColor={colors.onPrimary} />
-                </View>
-              ) : null}
-            </View>
+            {/* Tap: Take a Photo / Choose from Gallery / Remove image / Cancel. */}
+            <Pressable
+              onPress={() => setPhotoSheetVisible(true)}
+              disabled={!user || uploading}
+              accessibilityRole="button"
+              accessibilityLabel={user?.avatarPath ? 'Change profile photo' : 'Add profile photo'}>
+              <UserAvatar
+                user={{ name: initial, avatarPath: user?.avatarPath }}
+                style={styles.avatar}
+                textStyle={styles.avatarText}>
+                {uploading ? (
+                  <View style={styles.uploading} pointerEvents="none">
+                    <ActivityIndicator color={colors.onPrimary} />
+                  </View>
+                ) : null}
+                {/* 📷 at the bottom-right edge: the circle can be tapped for a photo. */}
+                {user ? (
+                  <View style={[styles.cameraBadge, { backgroundColor: colors.onPrimary }]} pointerEvents="none">
+                    <MaterialIcons name="photo-camera" size={16} color={colors.primary} />
+                  </View>
+                ) : null}
+              </UserAvatar>
+            </Pressable>
             <Text style={styles.userName} numberOfLines={1}>
               {name || 'Your account'}
             </Text>
@@ -235,11 +307,65 @@ export const AccountScreen: React.FC = () => {
         onCancel={() => setLogoutVisible(false)}
         onConfirm={handleLogout}
       />
+      <AvatarPhotoSheet
+        visible={photoSheetVisible}
+        hasPhoto={Boolean(user?.avatarPath)}
+        onTakePhoto={() => void handleTakePhoto()}
+        onChooseFromGallery={() => void handleChooseFromGallery()}
+        onRemove={() => setRemoveVisible(true)}
+        onClose={() => setPhotoSheetVisible(false)}
+      />
+      <AvatarCameraModal
+        visible={cameraVisible}
+        onUse={(uri) => {
+          setCameraVisible(false);
+          savePhoto({ uri, type: 'image/jpeg' });
+        }}
+        onClose={() => setCameraVisible(false)}
+      />
+      <ConfirmModal
+        visible={cameraBlockedVisible}
+        title="Camera is off for Suno"
+        message="To take a profile photo, open Settings → Permissions → Camera and allow it."
+        cancelLabel="Not now"
+        confirmLabel="Open Settings"
+        confirmVariant="primary"
+        onCancel={() => setCameraBlockedVisible(false)}
+        onConfirm={() => {
+          setCameraBlockedVisible(false);
+          Linking.openSettings().catch(() => showToast("Couldn't open Settings", 'error'));
+        }}
+      />
+      <ConfirmModal
+        visible={galleryBlockedVisible}
+        title="Photos are off for Suno"
+        message="To choose a profile photo, open Settings → Permissions → Photos and videos and allow it."
+        cancelLabel="Not now"
+        confirmLabel="Open Settings"
+        confirmVariant="primary"
+        onCancel={() => setGalleryBlockedVisible(false)}
+        onConfirm={() => {
+          setGalleryBlockedVisible(false);
+          Linking.openSettings().catch(() => showToast("Couldn't open Settings", 'error'));
+        }}
+      />
+      <ConfirmModal
+        visible={removeVisible}
+        title="Remove profile photo?"
+        message="Your first letter shows again instead of the photo."
+        confirmLabel="Remove"
+        onCancel={() => setRemoveVisible(false)}
+        onConfirm={() => {
+          setRemoveVisible(false);
+          savePhoto(null);
+        }}
+      />
       {/* An empty name (an older login) shows the email instead. */}
       <ProfileCardModal
         visible={shareVisible}
         name={name || user?.email || 'Your account'}
         email={user?.email ?? ''}
+        avatarPath={user?.avatarPath}
         onClose={() => setShareVisible(false)}
       />
       <ProfileQrModal
@@ -287,10 +413,30 @@ const makeStyles = (colors: ThemeColors) => ({
     justifyContent: 'center' as const,
   },
   avatarText: { fontSize: 46, fontWeight: 'bold' as const, color: colors.primary },
-  // Moved in from the corner, so it sits on the circle's edge.
-  // Bottom-right, on the circle's outer edge (as on Home and Profile): its centre sits on the rim
-  // at 45°. Offsets are from inside the 4 px ring.
-  dotSpot: { position: 'absolute' as const, right: 2, bottom: 2, width: 22, height: 22 },
+  // 📷 at the bottom-right, on the circle's edge (where the green dot was). Offsets are from
+  // inside the 4 px ring.
+  cameraBadge: {
+    position: 'absolute' as const,
+    right: 0,
+    bottom: 0,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  // Uploading: a dark veil with a spinner over the circle.
+  uploading: {
+    position: 'absolute' as const,
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 9999,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
   userName: {
     ...theme.typography.cardTitle,
     color: colors.onPrimary,

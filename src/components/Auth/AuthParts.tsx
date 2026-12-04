@@ -307,6 +307,96 @@ export const AuthSwitch: React.FC<{ question: string; action: string; onPress: (
   );
 };
 
+/** "amanjot@gmail.com" → "a*****@gmail.com" (Verify email, Reset password). */
+export const maskEmail = (email: string) => {
+  const [name, domain] = email.split('@');
+  if (!name || !domain) return email;
+  return `${name.charAt(0)}${'*'.repeat(Math.max(3, name.length - 1))}@${domain}`;
+};
+
+export const AUTH_CODE_LENGTH = 6;
+
+/** The 6 code boxes (Verify email, Reset password). One hidden field holds the code; the boxes only
+ * show it (a tap anywhere on them types). The ref focuses that field. */
+export const AuthCodeInput = React.forwardRef<
+  TextInput,
+  {
+    value: string;
+    onChange: (code: string) => void;
+    onSubmit?: () => void;
+    /** Shown under the boxes (e.g. a wrong code); the boxes turn red. */
+    error?: string;
+    autoFocus?: boolean;
+  }
+>(({ value, onChange, onSubmit, error, autoFocus = true }, ref) => {
+  const { colors } = useAuthPalette();
+  const [focused, setFocused] = useState(false);
+  const innerRef = React.useRef<TextInput>(null);
+  React.useImperativeHandle(ref, () => innerRef.current as TextInput);
+  return (
+    <>
+      <Pressable
+        style={[codeStyles.boxes, error ? codeStyles.boxesWithError : null]}
+        onPress={() => innerRef.current?.focus()}
+        accessibilityRole="none"
+        accessibilityLabel={`Code, ${value.length} of ${AUTH_CODE_LENGTH} digits typed`}>
+        {Array.from({ length: AUTH_CODE_LENGTH }, (_, index) => {
+          const digit = value[index] ?? '';
+          const active = focused && index === Math.min(value.length, AUTH_CODE_LENGTH - 1);
+          return (
+            <View
+              key={index}
+              style={[
+                codeStyles.box,
+                { borderColor: colors.borderLight, backgroundColor: colors.background },
+                Boolean(digit) && { borderColor: `${colors.primary}88` },
+                active && { borderColor: colors.primary, borderWidth: 2 },
+                Boolean(error) && { borderColor: colors.danger },
+              ]}>
+              <Text style={[codeStyles.digit, { color: colors.textDark }]}>{digit}</Text>
+            </View>
+          );
+        })}
+      </Pressable>
+      {error ? <Text style={[codeStyles.error, { color: colors.danger }]}>{error}</Text> : null}
+      <TextInput
+        ref={innerRef}
+        value={value}
+        onChangeText={(text) => onChange(text.replace(/\D/g, '').slice(0, AUTH_CODE_LENGTH))}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onSubmitEditing={onSubmit}
+        keyboardType="number-pad"
+        maxLength={AUTH_CODE_LENGTH}
+        autoComplete="sms-otp"
+        textContentType="oneTimeCode"
+        autoFocus={autoFocus}
+        caretHidden
+        style={codeStyles.hiddenInput}
+        accessibilityLabel="Verification code"
+      />
+    </>
+  );
+});
+AuthCodeInput.displayName = 'AuthCodeInput';
+
+const codeStyles = StyleSheet.create({
+  boxes: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4, marginBottom: 18 },
+  boxesWithError: { marginBottom: 6 },
+  box: {
+    width: 44,
+    height: 54,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  digit: { ...theme.typography.cardTitle, fontSize: 22 },
+  error: { ...theme.typography.caption, marginBottom: 14 },
+  // Off screen but focusable: the keyboard and the phone's code autofill type into it.
+  hiddenInput: { position: 'absolute', width: 1, height: 1, opacity: 0 },
+});
+
 const makeStyles = (colors: ThemeColors) => ({
   container: { flex: 1, backgroundColor: colors.background, overflow: 'hidden' as const },
   safeArea: { flex: 1 },

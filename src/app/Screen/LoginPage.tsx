@@ -11,6 +11,7 @@ import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
 import { ConfirmModal } from '@/modal/confirmModal';
 import { AuthError } from '@/services/authApi';
+import { setPendingEmail, takePendingEmail } from '@/services/pendingSignup';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -20,7 +21,8 @@ export const LoginScreen: React.FC = () => {
   const { setCurrentScreen } = useApp();
   // Opened from Profile → Add account: the account logged in now stays saved on the phone.
   const { login, addingAccount } = useAuth();
-  const [email, setEmail] = useState('');
+  // Right after Signup → Verify email: the new account's email is filled in.
+  const [email, setEmail] = useState(() => takePendingEmail() ?? '');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<LoginErrors>({});
   const [busy, setBusy] = useState(false);
@@ -117,13 +119,14 @@ export const LoginScreen: React.FC = () => {
         }}
         error={errors.password}
       />
-      {/* No password reset on the server yet: the link only explains that. */}
+      {/* Forgot password → Reset password, with the email typed here filled in. */}
       <AuthTextLink
         label="Forgot password?"
         disabled={busy}
-        onPress={() =>
-          showToast('Password reset is not available yet. Please contact support.', 'info')
-        }
+        onPress={() => {
+          setPendingEmail(email.trim() || null);
+          setCurrentScreen('ForgotPassword');
+        }}
       />
       <AuthButton label="Log in" busyLabel="Logging in…" busy={busy} onPress={handleLogin} />
       <AuthSwitch

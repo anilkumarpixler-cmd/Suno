@@ -1,9 +1,10 @@
 import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import React from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Header } from '@/components/Common/header';
+import { showToast } from '@/components/Common/Toast';
 import { useApp } from '@/Context/AppContext';
 import { RootScreen } from '@/Types';
 import { theme, ThemeColors } from '@/Theme/Index';
@@ -11,8 +12,9 @@ import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
 
 type IconName = keyof typeof MaterialIcons.glyphMap;
 
-// The badge colours, as on My account: theme colour, blue, red.
+// The badge colours, as on My account: theme colour, blue, red; plus amber for permissions.
 const ACCOUNT_BLUE = '#3B82F6';
+const PERMISSIONS_AMBER = '#F59E0B';
 
 /** One section: a coloured round badge, the title and one or two short lines. */
 const InfoCard: React.FC<{
@@ -39,12 +41,13 @@ const InfoCard: React.FC<{
   );
 };
 
-/** A row at the bottom of a card that opens another page. */
-const ActionRow: React.FC<{ icon: IconName; label: string; destination: RootScreen }> = ({
-  icon,
-  label,
-  destination,
-}) => {
+/** A row at the bottom of a card that opens another page (`destination`) or does `onPress`. */
+const ActionRow: React.FC<{
+  icon: IconName;
+  label: string;
+  destination?: RootScreen;
+  onPress?: () => void;
+}> = ({ icon, label, destination, onPress }) => {
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
   const { setCurrentScreen } = useApp();
@@ -53,7 +56,7 @@ const ActionRow: React.FC<{ icon: IconName; label: string; destination: RootScre
       <View style={styles.divider} />
       <Pressable
         style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
-        onPress={() => setCurrentScreen(destination)}
+        onPress={onPress ?? (() => destination && setCurrentScreen(destination))}
         accessibilityRole="button"
         accessibilityLabel={label}>
         <MaterialIcons name={icon} size={22} color={colors.textMuted} />
@@ -64,7 +67,8 @@ const ActionRow: React.FC<{ icon: IconName; label: string; destination: RootScre
   );
 };
 
-/** Profile → Privacy: what Suno keeps and how to remove it, in three short cards. */
+/** Profile → Privacy: what Suno keeps, its permissions and how to remove your data, in five short
+ * cards. */
 export const PrivacyScreen: React.FC = () => {
   const bottomSpace = useContentBottomSpace();
   const { setCurrentScreen } = useApp();
@@ -93,11 +97,33 @@ export const PrivacyScreen: React.FC = () => {
         />
 
         <InfoCard
+          icon="place"
+          color={colors.success}
+          title="Logins & location"
+          text="Each login saves its device and, if you allow it, the city — never your exact position.">
+          <ActionRow icon="devices" label="Login activity" destination="LoginActivity" />
+        </InfoCard>
+
+        <InfoCard
+          icon="lock-outline"
+          color={PERMISSIONS_AMBER}
+          title="App permissions"
+          text="Microphone for family voices, notifications for login alerts, location for the login city. Change them any time.">
+          <ActionRow
+            icon="settings"
+            label="Open settings"
+            onPress={() => {
+              Linking.openSettings().catch(() => showToast("Couldn't open Settings", 'error'));
+            }}
+          />
+        </InfoCard>
+
+        <InfoCard
           icon="delete-outline"
           color={colors.danger}
           title="Delete my data"
-          text="Delete a voice on the Voices page; Log out removes your login from this phone. To delete your account, contact support.">
-          <ActionRow icon="help-outline" label="Help & Support" destination="Help" />
+          text="Delete a voice on the Voices page, old logins in Login activity, or your whole account in Account management.">
+          <ActionRow icon="manage-accounts" label="Account management" destination="AccountManagement" />
         </InfoCard>
       </ScrollView>
     </SafeAreaView>

@@ -1,11 +1,15 @@
 import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useFocusEffect } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FormField } from '@/components/Common/FormField';
 import { Header } from '@/components/Common/header';
 import { showToast } from '@/components/Common/Toast';
+import { UserAvatar } from '@/components/Common/UserAvatar';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
 import { theme, ThemeColors } from '@/Theme/Index';
@@ -19,7 +23,15 @@ export const AccountEditScreen: React.FC = () => {
   const { setCurrentScreen } = useApp();
   const { user, renameAccount } = useAuth();
   const styles = useThemedStyles(makeStyles);
-  const { colors } = useAppTheme();
+  const { colors, scheme } = useAppTheme();
+  const { top } = useSafeAreaInsets();
+  // The gradient runs up behind the status bar (as on My account): its icons are white here.
+  useFocusEffect(
+    useCallback(() => {
+      StatusBar.setStyle('light');
+      return () => StatusBar.setStyle(scheme === 'dark' ? 'light' : 'dark');
+    }, [scheme]),
+  );
   const savedName = user?.name ?? '';
   const email = user?.email ?? '';
   const [name, setName] = useState(savedName);
@@ -53,19 +65,46 @@ export const AccountEditScreen: React.FC = () => {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <Header title="Edit account" showBack onBack={() => setCurrentScreen('Account')} />
+    // No top safe area: the gradient fills it (its own padding keeps the header below the status bar).
+    <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <ScrollView
-          contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]}
+          contentContainerStyle={{ paddingBottom: bottomSpace }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled">
-          <View style={styles.avatarWrap}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>{initial}</Text>
+          {/* Gradient top as on My account: the header, and the avatar and name as they will be
+              saved, updating as you type. */}
+          <LinearGradient
+            colors={[colors.primary, colors.primaryDark]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={[styles.hero, { paddingTop: top }]}>
+            <Header
+              title="Edit profile"
+              showBack
+              onBack={() => setCurrentScreen('Account')}
+              tint={colors.onPrimary}
+            />
+            <View style={styles.profileHeader}>
+              {/* The photo if there is one, else the first letter of the name being typed. */}
+              <UserAvatar
+                user={{ name: initial, avatarPath: user?.avatarPath }}
+                style={styles.avatar}
+                textStyle={styles.avatarText}
+              />
+              <Text style={[styles.liveName, !cleanName && styles.liveNameEmpty]} numberOfLines={1}>
+                {cleanName || 'Your name'}
+              </Text>
+              {email ? (
+                <Text style={styles.liveEmail} numberOfLines={1}>
+                  {email}
+                </Text>
+              ) : null}
             </View>
-          </View>
+          </LinearGradient>
 
+          {/* The form on a sheet in the page colour that overlaps the gradient's bottom. */}
+          <View style={styles.sheet}>
           <Text style={styles.sectionLabel}>ACCOUNT DETAILS</Text>
           <View style={styles.card}>
             <FormField
@@ -115,6 +154,7 @@ export const AccountEditScreen: React.FC = () => {
             accessibilityLabel="Cancel">
             <Text style={styles.cancelText}>Cancel</Text>
           </Pressable>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -161,18 +201,47 @@ export const makeFormPageStyles = (colors: ThemeColors) => ({
   cancelText: { ...theme.typography.section, color: colors.primary },
 });
 
+// How far the form's sheet overlaps the bottom of the gradient top (as on My account).
+const SHEET_OVERLAP = 24;
+
 const makeStyles = (colors: ThemeColors) => ({
   ...makeFormPageStyles(colors),
-  avatarWrap: { alignItems: 'center' as const, paddingVertical: 8 },
+  // Edge to edge; its bottom is covered by the sheet's overlap.
+  hero: { paddingBottom: 24 + SHEET_OVERLAP },
+  profileHeader: { alignItems: 'center' as const, paddingHorizontal: 20, paddingTop: 4 },
+  // As on My account, a little smaller.
   avatar: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 96,
+    height: 96,
+    borderRadius: 48,
     backgroundColor: colors.purpleLightBg,
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
+    borderWidth: 4,
+    borderColor: `${colors.onPrimary}59`,
   },
-  avatarText: { fontSize: 24, fontWeight: 'bold' as const, color: colors.primary },
+  avatarText: { fontSize: 40, fontWeight: 'bold' as const, color: colors.primary },
+  liveName: {
+    ...theme.typography.cardTitle,
+    color: colors.onPrimary,
+    marginTop: 12,
+    textAlign: 'center' as const,
+  },
+  liveNameEmpty: { opacity: 0.6 },
+  liveEmail: {
+    ...theme.typography.body,
+    color: colors.onPrimary,
+    opacity: 0.85,
+    marginTop: 4,
+    textAlign: 'center' as const,
+  },
+  sheet: {
+    marginTop: -SHEET_OVERLAP,
+    paddingHorizontal: 20,
+    borderTopLeftRadius: SHEET_OVERLAP,
+    borderTopRightRadius: SHEET_OVERLAP,
+    backgroundColor: colors.background,
+  },
   // Same size as a FormField, greyed out: it can't be typed in.
   readOnlyLabel: { ...theme.typography.badge, color: colors.textDark, marginBottom: 8 },
   readOnlyRow: {
