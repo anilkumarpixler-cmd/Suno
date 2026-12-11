@@ -11,7 +11,7 @@ import { useApp } from '@/Context/AppContext';
 import { useLoginAlerts } from '@/hooks/useLoginAlerts';
 import { ConfirmModal } from '@/modal/confirmModal';
 import { AuthError, type ServerLogin } from '@/services/authApi';
-import type { AlertHistoryEntry, AlertStatus } from '@/storage/loginAlerts';
+import type { AlertHistoryEntry, AlertStatus } from '@/services/loginAlerts';
 import { onAlertHighlight, takeAlertHighlight } from '@/services/alertHighlight';
 import { theme, ThemeColors } from '@/Theme/Index';
 import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';

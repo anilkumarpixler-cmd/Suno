@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput } from 'react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
 import {
   AUTH_CODE_LENGTH as CODE_LENGTH,
   AuthButton,
   AuthCodeInput,
+  type AuthCodeInputHandle,
   AuthScreen,
   AuthSwitch,
   maskEmail,
@@ -27,7 +28,7 @@ export const VerifyOtpScreen: React.FC = () => {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(RESEND_SECONDS);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<AuthCodeInputHandle>(null);
 
   // Opened without a signup (e.g. restored after the app restarted): back to Signup.
   useEffect(() => {

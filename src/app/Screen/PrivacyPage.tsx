@@ -71,13 +71,14 @@ const ActionRow: React.FC<{
  * cards. */
 export const PrivacyScreen: React.FC = () => {
   const bottomSpace = useContentBottomSpace();
-  const { setCurrentScreen } = useApp();
+  const { setCurrentScreen, backTargets } = useApp();
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
 
   return (
     <SafeAreaView style={styles.container}>
-      <Header title="Privacy" showBack onBack={() => setCurrentScreen('Profile')} />
+      {/* Back where it was opened from: Profile or About. */}
+      <Header title="Privacy" showBack onBack={() => setCurrentScreen(backTargets.Privacy)} />
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]}
         showsVerticalScrollIndicator={false}>

@@ -1,9 +1,8 @@
 import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FormField } from '@/components/Common/FormField';
@@ -23,15 +22,8 @@ export const AccountEditScreen: React.FC = () => {
   const { setCurrentScreen } = useApp();
   const { user, renameAccount } = useAuth();
   const styles = useThemedStyles(makeStyles);
-  const { colors, scheme } = useAppTheme();
+  const { colors } = useAppTheme();
   const { top } = useSafeAreaInsets();
-  // The gradient runs up behind the status bar (as on My account): its icons are white here.
-  useFocusEffect(
-    useCallback(() => {
-      StatusBar.setStyle('light');
-      return () => StatusBar.setStyle(scheme === 'dark' ? 'light' : 'dark');
-    }, [scheme]),
-  );
   const savedName = user?.name ?? '';
   const email = user?.email ?? '';
   const [name, setName] = useState(savedName);
@@ -67,6 +59,9 @@ export const AccountEditScreen: React.FC = () => {
   return (
     // No top safe area: the gradient fills it (its own padding keeps the header below the status bar).
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
+      {/* The gradient runs up behind the status bar (as on My account): white icons while this
+          page is on screen, so going to or from My account never flips them dark. */}
+      <StatusBar style="light" />
       <KeyboardAvoidingView style={styles.flex} behavior="padding">
         <ScrollView
           contentContainerStyle={{ paddingBottom: bottomSpace }}

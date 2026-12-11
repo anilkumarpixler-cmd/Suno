@@ -138,12 +138,17 @@ export const logoutRequest = async (refreshToken: string) => {
   await postJson('/auth/logout', { refresh_token: refreshToken });
 };
 
-/** Forgot password, step 1: the server emails a 6-digit code (valid 10 minutes). It answers the
- * same for an email without an account, so the reply never tells whether one exists. Returns
- * the server's line. */
+/** Forgot password, step 1: the server emails a 6-digit code (valid 10 minutes). An email without
+ * an account: status 404 "This email is not registered", nothing is sent. Returns the server's line. */
 export const forgotPasswordRequest = async (email: string): Promise<string> => {
   const data = await postJson('/auth/forgot-password', { email: email.trim() });
   return typeof data?.detail === 'string' ? data.detail : 'A reset code was sent to your email';
+};
+
+/** Forgot password → Verify code: checks the code with the server (not used up; Reset password
+ * sends it again). Wrong / old code or too many tries: status 400 with the server's message. */
+export const verifyResetCodeRequest = async (email: string, code: string) => {
+  await postJson('/auth/verify-reset-code', { email: email.trim(), code });
 };
 
 /** Forgot password, step 2: the code from the email and the new password. Every login of the
@@ -272,12 +277,130 @@ export const logoutLoginsRequest = async (accessToken: string, loginIds: number[
   return Boolean(data?.logged_out_current);
 };
 
+/** new: not answered yet; confirmed: "Yes, it's me"; denied: "Not my device" (logged out);
+ * ended: that phone logged out before an answer. */
+export type AlertStatus = 'new' | 'confirmed' | 'denied' | 'ended';
+
+/** One of the account's new-login alerts (🔔 / Notifications), as the server keeps it: the same on
+ * every phone of the account; `notified` is for this phone only. */
+export type ServerLoginAlert = {
+  /** The new login's id (the same id as in the login history and the server's push). */
+  loginId: number;
+  deviceName: string;
+  /** That phone's city, when it allowed location (often known a few seconds after the login). */
+  location: string | null;
+  /** ms since epoch. */
+  loggedInAt: number;
+  status: AlertStatus;
+  /** Notifications was opened while it showed (the 🔔 badge doesn't count it). */
+  viewed: boolean;
+  answeredAt: number | null;
+  /** This phone already showed it as an Android notification. */
+  notified: boolean;
+};
+
+const alertStatus = (value: unknown): AlertStatus =>
+  value === 'confirmed' || value === 'denied' || value === 'ended' ? value : 'new';
+
+/** The account's login alerts, newest first (never this phone's own login). */
+export const loginAlertsRequest = async (accessToken: string, deviceId: string): Promise<ServerLoginAlert[]> => {
+  const data = await request(`/auth/login-alerts?device_id=${encodeURIComponent(deviceId)}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const time = (value: unknown) => (typeof value === 'string' ? new Date(value).getTime() : null);
+  return (data?.alerts ?? []).map(
+    (item: {
+      login_id: number;
+      device_name: string;
+      location?: string | null;
+      logged_in_at: string;
+      status?: string;
+      viewed?: boolean;
+      answered_at?: string | null;
+      notified?: boolean;
+    }) => ({
+      loginId: item.login_id,
+      deviceName: item.device_name,
+      location: item.location || null,
+      loggedInAt: time(item.logged_in_at) ?? 0,
+      status: alertStatus(item.status),
+      viewed: Boolean(item.viewed),
+      answeredAt: time(item.answered_at),
+      notified: Boolean(item.notified),
+    }),
+  );
+};
+
+/** "Yes, it's me" / "Not my device" (that login is logged out). True when it was this phone's. */
+export const answerLoginAlertRequest = async (
+  accessToken: string,
+  loginId: number,
+  answer: 'confirmed' | 'denied',
+): Promise<boolean> => {
+  const data = await request('/auth/login-alerts/answer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ login_id: loginId, answer }),
+  });
+  return Boolean(data?.logged_out_current);
+};
+
+/** Sends `loginIds` to one of the alert lists' POST endpoints (viewed / remove). */
+const loginAlertIdsRequest = async (accessToken: string, path: string, loginIds: number[]): Promise<void> => {
+  await request(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ login_ids: loginIds }),
+  });
+};
+
+/** Notifications was opened while these showed: the 🔔 badge stops counting them. */
+export const viewLoginAlertsRequest = (accessToken: string, loginIds: number[]) =>
+  loginAlertIdsRequest(accessToken, '/auth/login-alerts/viewed', loginIds);
+
+/** Notifications → swipe away. */
+export const removeLoginAlertsRequest = (accessToken: string, loginIds: number[]) =>
+  loginAlertIdsRequest(accessToken, '/auth/login-alerts/remove', loginIds);
+
+/** Notifications → Clear all (alerts still waiting for an answer stay). */
+export const clearLoginAlertsRequest = async (accessToken: string): Promise<void> => {
+  await request('/auth/login-alerts/clear', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+};
+
+/** This phone showed these alerts as Android notifications (never shown twice on it). */
+export const notifiedLoginAlertsRequest = async (
+  accessToken: string,
+  loginIds: number[],
+  deviceId: string,
+): Promise<void> => {
+  await request('/auth/login-alerts/notified', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ login_ids: loginIds, device_id: deviceId }),
+  });
+};
+
 /** After login, location allowed: the city goes on this phone's own login (text only). */
 export const loginLocationRequest = async (accessToken: string, location: string): Promise<void> => {
   await request('/auth/login-location', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify({ location }),
+  });
+};
+
+/** This phone's Expo push token for the signed-in account: where the server sends a new-login
+ * alert. `deviceId` is the same id logins send as X-Device-Id, so a phone is never warned about
+ * its own login. */
+export const pushTokenRequest = async (accessToken: string, token: string, deviceId: string): Promise<void> => {
+  await request('/auth/push-token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ token, device_id: deviceId }),
   });
 };
 

@@ -94,6 +94,10 @@ type AppContextType = {
   openNarratorPicker: (storyId: string) => void;
   /** Where Sleep timer's back goes: Now Playing when opened from its â‹® menu, else Profile. */
   sleepTimerReturn: RootScreen;
+  /** Where Login activity's back goes: Privacy when opened from there, else Security. */
+  loginActivityReturn: RootScreen;
+  /** Where these pages' back goes (← and Android Back): the page they were opened from. */
+  backTargets: BackTargets;
   createNewStory: (input: CreateStoryInput) => Promise<void>;
 };
 
@@ -152,6 +156,33 @@ const withoutProgress = (changes?: Partial<Story>): Partial<Story> => {
   return rest;
 };
 
+/** Pages opened from more than one place, and where their back goes. */
+export type BackTargets = {
+  /** Profile or About. */
+  Privacy: RootScreen;
+  /** Privacy (Manage recordings), else Home. The narrator picker goes to Now Playing instead. */
+  Voices: RootScreen;
+  /** Privacy (Delete my data), else My account. */
+  AccountManagement: RootScreen;
+};
+
+const DEFAULT_BACK_TARGETS: BackTargets = { Privacy: 'Profile', Voices: 'Home', AccountManagement: 'Account' };
+
+/** Where `screen`'s back should go when it is opened from `from`. Null: coming back to it from a
+ * page under it (Add voice, Login activity, Deactivate / Delete…), so the earlier one stays. */
+const backTargetFor = (screen: keyof BackTargets, from: RootScreen): RootScreen | null => {
+  switch (screen) {
+    case 'Privacy':
+      return from === 'About' || from === 'Profile' ? from : null;
+    case 'Voices':
+      if (from === 'AddVoice') return null;
+      return from === 'Privacy' ? 'Privacy' : 'Home';
+    case 'AccountManagement':
+      if (from === 'DeactivateAccount' || from === 'DeleteAccount') return null;
+      return from === 'Privacy' ? 'Privacy' : 'Account';
+  }
+};
+
 const screenRoutes: Record<RootScreen, string> = {
   Home: '/',
   Search: '/Screen/SearchPage',
@@ -170,6 +201,7 @@ const screenRoutes: Record<RootScreen, string> = {
   Signup: '/Screen/SignupPage',
   VerifyOtp: '/Screen/VerifyOtpPage',
   ForgotPassword: '/Screen/ForgotPasswordPage',
+  VerifyResetCode: '/Screen/VerifyResetCodePage',
   ResetPassword: '/Screen/ResetPasswordPage',
   Account: '/Screen/AccountPage',
   AccountEdit: '/Screen/AccountEditPage',
@@ -238,6 +270,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [pathname]);
 
   const [sleepTimerReturn, setSleepTimerReturn] = useState<RootScreen>('Profile');
+  const [loginActivityReturn, setLoginActivityReturn] = useState<RootScreen>('Security');
+  const [backTargets, setBackTargets] = useState<BackTargets>(DEFAULT_BACK_TARGETS);
 
   const navigateToScreen = (screen: RootScreen) => {
     if (screen !== 'Voices' && screen !== 'AddVoice') {
@@ -246,6 +280,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Sleep timer goes back where it was opened from: Now Playing's â‹® menu, or Profile.
     if (screen === 'SleepTimer' && currentScreen !== 'SleepTimer') {
       setSleepTimerReturn(currentScreen === 'NowPlaying' ? 'NowPlaying' : 'Profile');
+    }
+    // Login activity goes back where it was opened from: Privacy, or Security.
+    if (screen === 'LoginActivity' && currentScreen !== 'LoginActivity') {
+      setLoginActivityReturn(currentScreen === 'Privacy' ? 'Privacy' : 'Security');
+    }
+    // Privacy, Voices and Account management go back where they were opened from.
+    if (screen in DEFAULT_BACK_TARGETS && screen !== currentScreen) {
+      const page = screen as keyof BackTargets;
+      const target = backTargetFor(page, currentScreen);
+      if (target && backTargets[page] !== target) setBackTargets((targets) => ({ ...targets, [page]: target }));
     }
     setCurrentScreenState(screen);
     const route = screenRoutes[screen];
@@ -827,6 +871,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         narratorPickerStoryId,
         connection,
         sleepTimerReturn,
+        loginActivityReturn,
+        backTargets,
         openNarratorPicker,
         createNewStory,
       }}

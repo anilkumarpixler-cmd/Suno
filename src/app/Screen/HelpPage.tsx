@@ -3,7 +3,6 @@ import React, { useEffect, useState } from 'react';
 import {
   BackHandler,
   Keyboard,
-  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -18,7 +17,8 @@ import { Header } from '@/components/Common/header';
 import { showToast } from '@/components/Common/Toast';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
-import { APP_NAME, APP_VERSION, SUPPORT_EMAIL } from '@/constants/appInfo';
+import { APP_VERSION } from '@/constants/appInfo';
+import { isServerNotConnected, sendSupportMessage, type SupportType } from '@/services/sunoApi';
 import { theme, ThemeColors } from '@/Theme/Index';
 import { useAppTheme, useThemedStyles } from '@/Theme/ThemeProvider';
 import { SupportSheet, SupportSheetModal } from '@/modal/supportSheetModal';
@@ -33,11 +33,12 @@ type SupportItem = {
   icon: keyof typeof MaterialIcons.glyphMap;
   /** "help": Get help (something's wrong); "ideas": Share ideas. */
   group: 'help' | 'ideas';
-  /** The bottom sheet the row opens (nothing goes straight to the email app). */
+  /** The bottom sheet the row opens. */
   sheet: SupportSheet;
 };
 
-/** Help & Support's Support lists: each row opens its sheet; Send there writes the email. */
+/** Help & Support's Support lists: each row opens its sheet; Send there sends it to the server
+ * (POST /v1/support). The field keys are the server's (REQUIRED_FIELDS in app/schemas/support.py). */
 const SUPPORT_ITEMS: SupportItem[] = [
   {
     id: 'problem',
@@ -132,6 +133,16 @@ const SUPPORT_ITEMS: SupportItem[] = [
     },
   },
 ];
+
+/** Each row's form type on the server (backend app/schemas/support.py). */
+const SUPPORT_TYPE: Record<string, SupportType> = {
+  problem: 'problem',
+  contact: 'contact',
+  feedback: 'feedback',
+  rate: 'rating',
+  feature: 'feature',
+  story: 'story_request',
+};
 
 const SUPPORT_GROUPS: Array<{ group: SupportItem['group']; title: string }> = [
   { group: 'help', title: 'Get help' },
@@ -243,12 +254,12 @@ const FAQS: Array<{ question: string; answer: string }> = [
   {
     question: 'Where can I see where my account is logged in?',
     answer:
-      'Go to Profile → Security → Login activity. The top card shows this phone. Recent logins lists your logins on all your phones, grouped by day and marked Active or Logged out.',
+      'Go to Profile → Security → Login activity. The top card is this phone. Active now lists your other devices logged in right now. Tap ⋮ at the top right to see History: the logins that ended, grouped by day.',
   },
   {
     question: 'How do I log out another phone?',
     answer:
-      'Login activity → Recent logins → Select. Pick the Active logins (or Select all active) and tap Log out. Pick this phone too and you are logged out here as well.',
+      'Login activity → Active now: tap Log out next to that device, or Log out all other devices. You stay logged in on this phone; to log out here, tap Log out on the top card.',
   },
   {
     question: 'Why does Login activity say "Showing this phone only"?',
@@ -426,48 +437,44 @@ export const HelpScreen: React.FC = () => {
   );
   const deviceLabel = `${Platform.OS === 'ios' ? 'iOS' : Platform.OS === 'android' ? 'Android' : Platform.OS} ${Platform.Version}`;
 
-  /** The phone's email app with `subject` and `lines`, then the app / device / account (so a
-   * reply knows which build). To SUPPORT_EMAIL; while that is '' the "To" is left for the user. */
-  const openEmail = async (subject: string, lines: string[], withTheme = false) => {
-    const footer = [
-      '---',
-      `App: ${APP_NAME} ${APP_VERSION}`,
-      `Device: ${Platform.OS} ${Platform.Version}`,
-      user?.email ? `Account: ${user.email}` : '',
-      // Report a Problem: a look problem may show in one theme only.
-      withTheme ? `Theme: ${scheme === 'dark' ? 'Dark' : 'Light'}` : '',
-    ].filter(Boolean);
-    const body = [...lines, '', '', ...footer].join('\n');
-    const url = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`Suno – ${subject}`)}&body=${encodeURIComponent(body)}`;
-    try {
-      await Linking.openURL(url);
-    } catch {
-      showToast('No email app found', 'error');
-    }
-  };
-
   const openItem = (item: SupportItem) => {
     setSheetItem(item);
     setSheetVisible(true);
   };
 
-  // Send in a sheet: the email gets each filled-in field under its label (Rate App: the stars first).
-  const sendSheet = (values: Record<string, string>, stars: number) => {
-    if (!sheetItem) return;
-    setSheetVisible(false);
-    const lines: string[] = [];
-    if (sheetItem.sheet.rating) {
-      lines.push(`Rating: ${'★'.repeat(stars)}${'☆'.repeat(5 - stars)}  (${stars}/5)`, '');
+  // Send in a sheet: the answers go to the server (POST /v1/support) with the app version, phone
+  // and (Report a Problem) theme. True once saved: the sheet closes; false keeps it open.
+  const sendSheet = async (values: Record<string, string>, stars: number): Promise<boolean> => {
+    if (!sheetItem) return false;
+    const type = SUPPORT_TYPE[sheetItem.id];
+    try {
+      const id = await sendSupportMessage({
+        type,
+        fields: values,
+        rating: sheetItem.sheet.rating ? stars : undefined,
+        appVersion: APP_VERSION,
+        platform: Platform.OS,
+        osVersion: String(Platform.Version),
+        theme: type === 'problem' ? (scheme === 'dark' ? 'dark' : 'light') : undefined,
+      });
+      const number = id ? ` #${id}` : '';
+      showToast(
+        type === 'problem' || type === 'contact'
+          ? `Message${number} sent. We'll reply by email.`
+          : type === 'rating'
+            ? 'Thanks for rating Suno!'
+            : 'Thanks! Your message was sent.',
+        'success',
+      );
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      showToast(
+        isServerNotConnected(message) ? 'No internet. Try again.' : message || 'Could not send your message',
+        'error',
+      );
+      return false;
     }
-    for (const field of sheetItem.sheet.fields) {
-      const value = values[field.key];
-      if (!value) continue;
-      // A pick fits on one line ("What's it about? Playing stories").
-      if (field.choices) lines.push(`${field.label} ${value}`, '');
-      else lines.push(`${field.label}:`, value, '');
-    }
-    const subject = sheetItem.sheet.rating ? `Rating: ${stars}/5` : sheetItem.title;
-    void openEmail(subject, lines, sheetItem.id === 'problem');
   };
 
   const contactItem = SUPPORT_ITEMS.find((item) => item.id === 'contact');

@@ -28,7 +28,8 @@
         "monochromeImage": "./assets/images/new icon.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.arashdeepkaur.Suno_Stories"
+      "package": "com.arashdeepkaur.Suno_Stories",
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "output": "static",
@@ -87,6 +88,14 @@
         {
           "photosPermission": "Suno opens your photos to pick a profile photo.",
           "cameraPermission": "Suno uses the camera to take your profile photo."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Suno shows your photos so you can pick a profile photo.",
+          "savePhotosPermission": false,
+          "granularPermissions": ["photo"]
         }
       ],
       [

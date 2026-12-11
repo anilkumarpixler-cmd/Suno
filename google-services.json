@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "992798239568",
+    "project_id": "suno-story-f657d",
+    "storage_bucket": "suno-story-f657d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:992798239568:android:347606370c715f58535a55",
+        "android_client_info": {
+          "package_name": "com.arashdeepkaur.Suno_Stories"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA4Xlma28_UcoPg0PsgKScmo2Bw0a7ugUE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

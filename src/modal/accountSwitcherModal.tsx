@@ -10,7 +10,7 @@ import { useAppTheme, useThemedStyles } from '../Theme/ThemeProvider';
 type AccountSwitcherModalProps = {
   visible: boolean;
   accounts: AuthUser[];
-  /** The account in use: marked with a green dot on its avatar. */
+  /** The account in use: a green dot on its avatar; the other accounts get a gray one. */
   currentId: number | null;
   onSelect: (account: AuthUser) => void;
   onAddAccount: () => void;
@@ -57,7 +57,7 @@ export const AccountSwitcherModal = ({
                 accessibilityState={{ selected: current }}
                 accessibilityLabel={current ? `${label}, current account` : `Switch to ${label}`}>
                 <UserAvatar user={account} style={styles.avatar} textStyle={styles.avatarText}>
-                  {current ? <ActiveDot size={13} ringColor={colors.cardBg} /> : null}
+                  <ActiveDot size={13} ringColor={colors.cardBg} active={current} />
                 </UserAvatar>
                 <View style={styles.details}>
                   <Text style={styles.name} numberOfLines={1}>

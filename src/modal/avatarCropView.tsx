@@ -44,8 +44,10 @@ type AvatarCropViewProps = {
   uri: string;
   width: number;
   height: number;
-  /** Back to the camera. */
+  /** Back to the camera (or to the photo grid). */
   onRetake: () => void;
+  /** The left button's label: "Retake" after the camera, "Back" from the photo grid. */
+  backLabel?: string;
   /** The cropped square (a local JPEG). */
   onSave: (uri: string) => void;
 };
@@ -55,7 +57,14 @@ type AvatarCropViewProps = {
  * sets: drag the box to move it, drag a corner to make it bigger or smaller. Outside the box is
  * dimmed; a circle inside it shows how the avatar will look. Save keeps only the box.
  */
-export const AvatarCropView = ({ uri, width, height, onRetake, onSave }: AvatarCropViewProps) => {
+export const AvatarCropView = ({
+  uri,
+  width,
+  height,
+  onRetake,
+  backLabel = 'Retake',
+  onSave,
+}: AvatarCropViewProps) => {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   // The photo's real shape (expo-image's own size wins over the camera's when they differ).
@@ -340,8 +349,8 @@ export const AvatarCropView = ({ uri, width, height, onRetake, onSave }: AvatarC
           onPress={onRetake}
           disabled={saving}
           accessibilityRole="button"
-          accessibilityLabel="Retake">
-          <Text style={styles.buttonText}>Retake</Text>
+          accessibilityLabel={backLabel}>
+          <Text style={styles.buttonText}>{backLabel}</Text>
         </Pressable>
         <Pressable
           style={({ pressed }) => [

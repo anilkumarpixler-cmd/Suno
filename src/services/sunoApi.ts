@@ -167,6 +167,44 @@ export const deleteVoiceOnServer = async (voiceId: string): Promise<void> => {
   if (!response.ok) throw new Error(await readError(response));
 };
 
+/** Help & Support's forms (backend app/schemas/support.py SupportType). */
+export type SupportType = 'problem' | 'contact' | 'feedback' | 'rating' | 'feature' | 'story_request';
+
+export type SupportMessage = {
+  type: SupportType;
+  /** The form's answers by field key (empty ones are left out). */
+  fields: Record<string, string>;
+  /** Rate App only: 1–5. */
+  rating?: number;
+  appVersion: string;
+  platform: string;
+  osVersion: string;
+  /** Report a Problem: a look problem may show in one theme only. */
+  theme?: 'dark' | 'light';
+};
+
+/** Help & Support → a sheet's Send: saved on the server (problems and contact requests are also
+ * emailed to the Suno team, and the user gets a "we got it" email). Returns the message number. */
+export const sendSupportMessage = async (message: SupportMessage): Promise<number> => {
+  const fields = Object.fromEntries(Object.entries(message.fields).filter(([, value]) => value.trim()));
+  const response = await apiFetch('/v1/support', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      type: message.type,
+      fields,
+      ...(message.type === 'rating' ? { rating: message.rating } : {}),
+      app_version: message.appVersion.slice(0, 20),
+      platform: message.platform.slice(0, 20),
+      os_version: message.osVersion.slice(0, 20),
+      ...(message.theme ? { theme: message.theme } : {}),
+    }),
+  });
+  if (!response.ok) throw new Error(await readError(response));
+  const data = await response.json();
+  return Number(data?.id) || 0;
+};
+
 type StoryDto = {
   id: number;
   child_name: string;

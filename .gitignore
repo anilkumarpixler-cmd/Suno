@@ -84,6 +84,10 @@ yarn-error.*
 *.tsbuildinfo
 
 # @end expo-cli
+# Firebase service account key (secret): only uploaded to expo.dev, never committed or sent with a
+# build. google-services.json is not secret and stays committed.
+*firebase-adminsdk*.json
+
 # Ai ignore
 .claude/
 .vscode/

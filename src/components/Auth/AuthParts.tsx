@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -160,6 +161,7 @@ type AuthFieldProps = Pick<
   | 'textContentType'
   | 'returnKeyType'
   | 'onSubmitEditing'
+  | 'editable'
 > & {
   label: string;
   icon: keyof typeof MaterialIcons.glyphMap;
@@ -169,7 +171,14 @@ type AuthFieldProps = Pick<
   secret?: boolean;
 };
 
-export const AuthField: React.FC<AuthFieldProps> = ({ label, icon, error, secret = false, ...input }) => {
+export const AuthField: React.FC<AuthFieldProps> = ({
+  label,
+  icon,
+  error,
+  secret = false,
+  editable = true,
+  ...input
+}) => {
   const { colors, styles } = useAuthPalette();
   const [hidden, setHidden] = useState(secret);
   const focus = useSharedValue(0);
@@ -203,7 +212,9 @@ export const AuthField: React.FC<AuthFieldProps> = ({ label, icon, error, secret
         <MaterialIcons name={icon} size={20} color={colors.textMuted} style={styles.inputIcon} />
         <TextInput
           {...input}
-          style={styles.input}
+          editable={editable}
+          // Locked (e.g. the signed-in account's email): greyed text, a lock instead of focus.
+          style={[styles.input, !editable && { color: colors.textMuted }]}
           placeholderTextColor={colors.placeholder}
           selectionColor={colors.primary}
           secureTextEntry={hidden}
@@ -227,6 +238,9 @@ export const AuthField: React.FC<AuthFieldProps> = ({ label, icon, error, secret
             accessibilityLabel={hidden ? 'Show password' : 'Hide password'}>
             <MaterialIcons name={hidden ? 'visibility' : 'visibility-off'} size={21} color={colors.textMuted} />
           </Pressable>
+        )}
+        {!editable && (
+          <MaterialIcons name="lock-outline" size={20} color={colors.textMuted} style={styles.lockIcon} />
         )}
       </Animated.View>
       {Boolean(error) && (
@@ -316,10 +330,17 @@ export const maskEmail = (email: string) => {
 
 export const AUTH_CODE_LENGTH = 6;
 
+/** What the code boxes' ref can do: bring up the keyboard to type the code. */
+export type AuthCodeInputHandle = { focus: () => void };
+
+// After the page change: the page before it (router.replace) hides its keyboard as it goes, which
+// can land just after this one opened it.
+const CODE_FOCUS_DELAY_MS = 300;
+
 /** The 6 code boxes (Verify email, Reset password). One hidden field holds the code; the boxes only
- * show it (a tap anywhere on them types). The ref focuses that field. */
+ * show it (a tap anywhere on them types). The ref's focus() opens the keyboard. */
 export const AuthCodeInput = React.forwardRef<
-  TextInput,
+  AuthCodeInputHandle,
   {
     value: string;
     onChange: (code: string) => void;
@@ -332,12 +353,43 @@ export const AuthCodeInput = React.forwardRef<
   const { colors } = useAuthPalette();
   const [focused, setFocused] = useState(false);
   const innerRef = React.useRef<TextInput>(null);
-  React.useImperativeHandle(ref, () => innerRef.current as TextInput);
+
+  // Android ignores focus() on a field that is already focused, even with its keyboard closed
+  // (Back, or the page change hid it): the keyboard then never came back. Such a field is let go
+  // first and focused again on the next frame, which opens the keyboard.
+  const openKeyboard = React.useCallback(() => {
+    const input = innerRef.current;
+    if (!input) return;
+    if (!input.isFocused()) {
+      input.focus();
+      return;
+    }
+    // Already typing: nothing to do (letting go would close the keyboard for a moment).
+    if (Keyboard.isVisible()) return;
+    input.blur();
+    requestAnimationFrame(() => innerRef.current?.focus());
+  }, []);
+
+  React.useImperativeHandle(ref, () => ({ focus: openKeyboard }), [openKeyboard]);
+
+  // The keyboard closed (Back): the field lets go too, so its focus always matches the keyboard.
+  useEffect(() => {
+    const subscription = Keyboard.addListener('keyboardDidHide', () => innerRef.current?.blur());
+    return () => subscription.remove();
+  }, []);
+
+  // Opened on arrival, once the page before has finished hiding its own keyboard.
+  useEffect(() => {
+    if (!autoFocus) return;
+    const timer = setTimeout(openKeyboard, CODE_FOCUS_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [autoFocus, openKeyboard]);
+
   return (
     <>
       <Pressable
         style={[codeStyles.boxes, error ? codeStyles.boxesWithError : null]}
-        onPress={() => innerRef.current?.focus()}
+        onPress={openKeyboard}
         accessibilityRole="none"
         accessibilityLabel={`Code, ${value.length} of ${AUTH_CODE_LENGTH} digits typed`}>
         {Array.from({ length: AUTH_CODE_LENGTH }, (_, index) => {
@@ -370,7 +422,6 @@ export const AuthCodeInput = React.forwardRef<
         maxLength={AUTH_CODE_LENGTH}
         autoComplete="sms-otp"
         textContentType="oneTimeCode"
-        autoFocus={autoFocus}
         caretHidden
         style={codeStyles.hiddenInput}
         accessibilityLabel="Verification code"
@@ -462,6 +513,8 @@ const makeStyles = (colors: ThemeColors) => ({
     ...theme.typography.body,
   },
   eyeButton: { paddingHorizontal: 14, alignSelf: 'stretch' as const, justifyContent: 'center' as const },
+  // A locked field's 🔒: centred in the row like the icon on the left.
+  lockIcon: { marginRight: 14 },
   errorText: { ...theme.typography.caption, color: colors.danger, marginTop: 6 },
   forgotRow: { alignItems: 'flex-end' as const, marginTop: -6, marginBottom: 4 },
   forgotText: { ...theme.typography.caption, fontWeight: '600' as const, color: colors.primary },
