@@ -1,12 +1,12 @@
 import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActiveDot } from '@/components/Common/ActiveDot';
+import { DraggableSheet } from '@/components/Common/DraggableSheet';
 import { Header } from '@/components/Common/header';
 import { showToast } from '@/components/Common/Toast';
-import { UserAvatar } from '@/components/Common/UserAvatar';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
 import { useAccountSwitcher } from '@/hooks/useAccountSwitcher';
@@ -34,6 +34,18 @@ const dayLabel = (ms: number) => {
   if (diff === 0) return 'Today';
   if (diff === 1) return 'Yesterday';
   return day.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+};
+
+/** How long a login lasted: "< 1 min", "35 min", "2 h 5 min", "3 days"; null while it lasts. */
+const loginLength = (from: number, to: number | null) => {
+  if (to === null) return null;
+  const minutes = Math.round((to - from) / 60000);
+  if (minutes < 1) return '< 1 min';
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? '1 day' : `${days} days`;
 };
 
 /** One row of Recent logins: from the server (every phone) or, offline, this phone's own list. */
@@ -105,11 +117,11 @@ const groupByDay = (entries: LoginRow[]) => {
  * only their own. */
 export const LoginActivityScreen: React.FC = () => {
   const bottomSpace = useContentBottomSpace();
-  const { setCurrentScreen } = useApp();
+  const { setCurrentScreen, loginActivityReturn } = useApp();
   const { user } = useAuth();
   const { logoutAccounts } = useAccountSwitcher();
   const styles = useThemedStyles(makeStyles);
-  const { colors } = useAppTheme();
+  const { colors, scheme } = useAppTheme();
   const [history, setHistory] = useState<LoginRow[]>([]);
   // The server couldn't be reached: this phone's own list is shown instead.
   const [phoneOnly, setPhoneOnly] = useState(false);
@@ -119,6 +131,12 @@ export const LoginActivityScreen: React.FC = () => {
   const [selected, setSelected] = useState<number[]>([]);
   const [confirmLogins, setConfirmLogins] = useState<number[] | null>(null);
   const [working, setWorking] = useState(false);
+  // Header ⋮: HISTORY (ended logins) in a sheet from the bottom.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const { height: windowHeight } = useWindowDimensions();
+  // The sheet's content height, the same in every state (with the handle and bottom gap it stays
+  // under the sheet's 92 % limit).
+  const historyBodyHeight = Math.round(windowHeight * 0.6);
   const thisDevice = deviceName();
   const thisDeviceType = deviceType();
   // "This phone" / "This tablet" / "This computer", the same word everywhere on the page.
@@ -161,31 +179,41 @@ export const LoginActivityScreen: React.FC = () => {
   // The city of this login reached the server while the page is open: show it.
   useEffect(() => onLoginLocationSent(loadHistory), [loadHistory]);
 
-  // Every login known to the server can be picked: active ones are logged out and removed,
-  // logged-out ones just removed from the history (offline: none, that needs the server).
+  // ACTIVE NOW: the account's other devices logged in now (only the server knows them).
+  const activeOthers = phoneOnly
+    ? []
+    : history.filter((row) => row.active && !row.current && row.serverId !== null);
+  const activeOtherIds = activeOthers.map((row) => row.serverId as number);
+  // HISTORY: logins that have ended (offline: this phone's own).
+  const pastLogins = history.filter((row) => !row.active);
+  // HISTORY → Select: ended logins the server knows can be deleted (offline: none).
   const selectable = phoneOnly
     ? []
-    : history.filter((row) => row.serverId !== null).map((row) => row.serverId as number);
-  // Any picked login still going: the button and confirm say "Log out & delete".
-  const isActiveId = (id: number) => history.some((row) => row.serverId === id && row.active);
-  const selectedHasActive = selected.some(isActiveId);
+    : pastLogins.filter((row) => row.serverId !== null).map((row) => row.serverId as number);
   const allSelected = selectable.length > 0 && selectable.every((id) => selected.includes(id));
+  const toggleAll = () => setSelected(allSelected ? [] : selectable);
 
   const leaveSelectMode = () => {
     setSelectMode(false);
     setSelected([]);
   };
 
+  // The sheet closed (drag down, outside, Back): it opens again with nothing selected.
+  const closeHistory = () => {
+    setHistoryOpen(false);
+    leaveSelectMode();
+  };
+
   const toggle = (id: number) =>
     setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
 
   const confirmRows = history.filter((row) => row.serverId !== null && confirmLogins?.includes(row.serverId));
-  const confirmHasCurrent = confirmRows.some((row) => row.current && row.active);
   const confirmHasActive = confirmRows.some((row) => row.active);
 
-  // The server logs those logins out. This phone's among them: it logs out here too.
+  // The server logs those logins out (and removes them from the history). This phone is never
+  // among them; if it were, it logs out here too.
   const runLogoutLogins = (ids: number[]) => {
-    const hadActive = ids.some(isActiveId);
+    const loggedOut = history.filter((row) => row.serverId !== null && ids.includes(row.serverId) && row.active);
     // Their login times, to remove them from this phone's own list as well.
     const times = history
       .filter((row) => row.serverId !== null && ids.includes(row.serverId))
@@ -202,8 +230,16 @@ export const LoginActivityScreen: React.FC = () => {
           void logoutAccounts([user.id]);
           return;
         }
-        const count = ids.length === 1 ? '1 login' : `${ids.length} logins`;
-        showToast(hadActive ? `Logged out and deleted ${count}` : `Deleted ${count}`, 'success');
+        showToast(
+          loggedOut.length === 1
+            ? `Logged out ${loggedOut[0].deviceName}`
+            : loggedOut.length > 1
+              ? `Logged out ${loggedOut.length} devices`
+              : ids.length === 1
+                ? 'Deleted 1 login'
+                : `Deleted ${ids.length} logins`,
+          'success',
+        );
         loadHistory();
       })
       .catch((error: unknown) => {
@@ -226,28 +262,110 @@ export const LoginActivityScreen: React.FC = () => {
     if (user) void logoutAccounts([user.id]);
   };
 
+  /** Each kind of device its own colour: phone the accent, tablet green, computer blue. */
+  const deviceTint = (type: DeviceType) => {
+    if (type === 'computer') return scheme === 'dark' ? '#5AA2FF' : '#2F7DE1';
+    return type === 'tablet' ? colors.success : colors.primary;
+  };
+
+  /** A device's icon, name and lines under it (time, city), as in every row of the page. `live`:
+   * logged in now (tinted icon with the green dot); else an ended login (grey). */
+  const renderLoginText = (entry: LoginRow, time: string, live: boolean) => {
+    const tint = live ? deviceTint(entry.deviceType) : colors.textMuted;
+    return (
+      <>
+        <View style={[styles.badge, { backgroundColor: `${tint}1F` }]}>
+          <MaterialIcons name={DEVICE_ICON[entry.deviceType]} size={20} color={tint} />
+          {live ? <ActiveDot size={12} ringColor={colors.cardBg} /> : null}
+        </View>
+        <View style={styles.rowText}>
+          <Text style={styles.rowTitle} numberOfLines={1}>
+            {entry.deviceName}
+          </Text>
+          <Text style={styles.rowSub} numberOfLines={1}>
+            {time}
+          </Text>
+          {/* The city that phone allowed after login; none: "Location unknown". */}
+          <View style={styles.locationRow}>
+            <MaterialIcons name={entry.location ? 'place' : 'location-off'} size={13} color={colors.textMuted} />
+            <Text style={styles.locationText} numberOfLines={1}>
+              {entry.location ?? 'Location unknown'}
+            </Text>
+          </View>
+        </View>
+      </>
+    );
+  };
+
+  /** Log out as a red outlined pill (this phone, each active device). */
+  const renderLogoutPill = (onPress: () => void, accessibilityLabel: string) => (
+    <Pressable
+      style={({ pressed }) => [styles.logoutPill, pressed && styles.pressed, working && styles.disabled]}
+      onPress={onPress}
+      disabled={working}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}>
+      <Text style={styles.logoutPillText}>Log out</Text>
+    </Pressable>
+  );
+
+  /** A section's title with its count in a chip ("ACTIVE NOW [2]"). */
+  const renderSectionTitle = (title: string, count: number, countLabel: string) => (
+    <View
+      style={styles.sectionTitle}
+      accessible
+      accessibilityRole="header"
+      accessibilityLabel={count > 0 ? `${title}, ${countLabel}` : title}>
+      <Text style={[styles.sectionLabel, styles.sectionLabelInRow]}>{title}</Text>
+      {count > 0 ? (
+        <View style={styles.countChip}>
+          <Text style={styles.countChipText}>{count}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const otherCount = activeOthers.length;
+
   return (
     <SafeAreaView style={styles.container}>
-      <Header title="Login activity" showBack onBack={() => setCurrentScreen('Security')} />
+      <Header
+        title="Login activity"
+        showBack
+        onBack={() => setCurrentScreen(loginActivityReturn)}
+        rightElement={
+          <Pressable
+            style={({ pressed }) => [styles.moreButton, (pressed || historyOpen) && styles.morePressed]}
+            onPress={() => setHistoryOpen(true)}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Login history"
+            accessibilityState={{ expanded: historyOpen }}>
+            <MaterialIcons name="more-vert" size={24} color={colors.textDark} />
+          </Pressable>
+        }
+      />
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]}
         showsVerticalScrollIndicator={false}>
-        {/* This phone: its model, and who is logged in (only this user). */}
-        <View
-          style={styles.phoneCard}
-          accessible
-          accessibilityLabel={`${thisDeviceWord}, ${thisDevice}${user ? `, logged in as ${user.email}` : ''}`}>
+        {/* This phone and the account in use, in one card: Log out here. */}
+        <View style={styles.phoneCard}>
           <View style={[styles.phoneBadge, { backgroundColor: `${colors.primary}26` }]}>
             <MaterialIcons name={DEVICE_ICON[thisDeviceType]} size={26} color={colors.primary} />
+            <ActiveDot size={14} ringColor={colors.background} />
           </View>
-          <View style={styles.rowText}>
+          <View
+            style={styles.rowText}
+            accessible
+            accessibilityLabel={`${thisDeviceWord}, ${thisDevice}, active now${user ? `, logged in as ${user.email}` : ''}${thisLocation ? `, ${thisLocation}` : ''}`}>
             <Text style={styles.phoneTitle} numberOfLines={1}>
               {thisDevice}
             </Text>
             <Text style={[styles.rowSub, styles.inUse]}>{`${thisDeviceWord} · Active now`}</Text>
             {user ? (
               <Text style={styles.rowSub} numberOfLines={1}>
-                {`Logged in as ${user.email}`}
+                {user.email}
               </Text>
             ) : null}
             {thisLocation ? (
@@ -259,61 +377,109 @@ export const LoginActivityScreen: React.FC = () => {
               </View>
             ) : null}
           </View>
+          {user
+            ? renderLogoutPill(() => setConfirmVisible(true), `Log out ${label} on ${thisDeviceWord.toLowerCase()}`)
+            : null}
         </View>
 
-        {user ? (
-          <>
-            <Text style={[styles.sectionLabel, styles.nextSection]}>YOUR ACCOUNT</Text>
-            <View style={styles.list}>
-              <View style={styles.row} accessible accessibilityLabel={`${label}, ${user.email}, in use`}>
-                <UserAvatar user={user} style={styles.avatar} textStyle={styles.avatarText}>
-                  <ActiveDot size={12} ringColor={colors.cardBg} />
-                </UserAvatar>
-                <View style={styles.rowText}>
-                  <Text style={styles.rowTitle} numberOfLines={1}>
-                    {label}
-                  </Text>
-                  <Text style={styles.rowSub} numberOfLines={1}>
-                    {user.email}
-                  </Text>
-                  <Text style={[styles.rowSub, styles.inUse]} numberOfLines={1}>
-                    {`In use · ${thisDevice}`}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={() => setConfirmVisible(true)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Log out">
-                  <Text style={styles.logoutText}>Log out</Text>
-                </Pressable>
-              </View>
-            </View>
-          </>
-        ) : null}
-
+        {/* Other devices logged in now: each with its own Log out. */}
         <View style={[styles.sectionRow, styles.nextSection]}>
-          <Text style={[styles.sectionLabel, styles.sectionLabelInRow]}>RECENT LOGINS</Text>
-          {/* Select: pick active logins (on any phone) to log them out. */}
-          {selectable.length > 0 ? (
-            <Pressable
-              onPress={selectMode ? leaveSelectMode : () => setSelectMode(true)}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel={selectMode ? 'Cancel selecting' : 'Select logins'}>
-              <Text style={styles.sectionAction}>{selectMode ? 'Cancel' : 'Select'}</Text>
-            </Pressable>
-          ) : null}
+          {renderSectionTitle(
+            'ACTIVE NOW',
+            otherCount,
+            otherCount === 1 ? '1 other device' : `${otherCount} other devices`,
+          )}
         </View>
         {phoneOnly ? (
           <Text style={styles.offlineNote}>Showing this phone only (offline).</Text>
         ) : null}
         <View style={styles.list}>
-          {selectMode ? (
-            <>
+          {otherCount === 0 ? (
+            <Text style={styles.empty}>
+              {phoneOnly ? 'Connect to the internet to see your other devices.' : 'No other devices are logged in.'}
+            </Text>
+          ) : (
+            activeOthers.map((entry, index) => (
+              <View key={entry.key}>
+                {index > 0 ? <View style={styles.divider} /> : null}
+                <View style={styles.row}>
+                  {renderLoginText(entry, `${dayLabel(entry.loggedInAt)} · ${loginClock(entry.loggedInAt)}`, true)}
+                  {renderLogoutPill(() => setConfirmLogins([entry.serverId as number]), `Log out ${entry.deviceName}`)}
+                </View>
+              </View>
+            ))
+          )}
+        </View>
+        {otherCount > 1 ? (
+          <Pressable
+            style={({ pressed }) => [styles.dangerButton, working && styles.disabled, pressed && styles.pressed]}
+            onPress={() => setConfirmLogins(activeOtherIds)}
+            disabled={working}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: working, busy: working }}
+            accessibilityLabel="Log out all other devices">
+            {working ? (
+              <ActivityIndicator color={colors.onPrimary} />
+            ) : (
+              <Text style={styles.dangerButtonText}>Log out all other devices</Text>
+            )}
+          </Pressable>
+        ) : null}
+
+        <Text style={styles.hint}>
+          {phoneOnly ? 'Only your logins on this phone are shown.' : 'Your logins on all your phones.'}
+        </Text>
+      </ScrollView>
+      {/* Header ⋮: logins that ended, by day: Select → Delete. The list scrolls, so only the
+          handle drags the sheet. */}
+      <DraggableSheet
+        visible={historyOpen}
+        onClose={closeHistory}
+        dragHandleOnly
+        top={(closeThen) => (
+          // One fixed height: Select (Select all + Delete), Cancel or a refresh never resize the
+          // sheet, so it never jumps; the list takes the space that is left.
+          <View style={{ height: historyBodyHeight }}>
+            {/* Icon, title and a line under it; Select / Cancel as a pill on the right. */}
+            <View style={styles.sheetHeader}>
+              <View style={[styles.sheetIcon, { backgroundColor: `${colors.primary}1F` }]}>
+                <MaterialIcons name="history" size={24} color={colors.primary} />
+              </View>
+              <View style={styles.sheetHeaderText} accessible accessibilityRole="header">
+                <Text style={styles.sheetTitle}>History</Text>
+                <Text style={styles.sheetSub} numberOfLines={1}>
+                  {phoneOnly
+                    ? 'This phone only (offline)'
+                    : pastLogins.length === 0
+                      ? 'Logins that ended'
+                      : pastLogins.length === 1
+                        ? '1 login ended'
+                        : `${pastLogins.length} logins ended`}
+                </Text>
+              </View>
+              {selectable.length > 0 ? (
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.selectPill,
+                    selectMode && styles.selectPillOn,
+                    pressed && styles.pressed,
+                  ]}
+                  onPress={selectMode ? leaveSelectMode : () => setSelectMode(true)}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel={selectMode ? 'Cancel selecting' : 'Select logins'}>
+                  <Text style={[styles.selectPillText, selectMode && styles.selectPillTextOn]}>
+                    {selectMode ? 'Cancel' : 'Select'}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+
+            {/* Select mode: Select all and the count, above the list (outside the scroll). */}
+            {selectMode ? (
               <Pressable
-                style={({ pressed }) => [styles.row, styles.selectAllRow, pressed && styles.pressed]}
-                onPress={() => setSelected(allSelected ? [] : selectable)}
+                style={({ pressed }) => [styles.selectAllBar, pressed && styles.pressed]}
+                onPress={toggleAll}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: allSelected }}
                 accessibilityLabel="Select all logins">
@@ -323,104 +489,102 @@ export const LoginActivityScreen: React.FC = () => {
                   color={allSelected ? colors.danger : colors.textMuted}
                   style={styles.check}
                 />
-                <Text style={styles.rowTitle}>Select all</Text>
+                <Text style={[styles.rowTitle, styles.flexText]}>Select all</Text>
+                <Text style={styles.selectedCount}>{`${selected.length} selected`}</Text>
               </Pressable>
-              <View style={styles.dividerFull} />
-            </>
-          ) : null}
-          {history.length === 0 ? (
-            <Text style={styles.empty}>No logins recorded yet.</Text>
-          ) : (
-            // Grouped by day: Today / Yesterday / the date.
-            groupByDay(history).map((group, groupIndex) => (
-              <View key={group.label}>
-                {groupIndex > 0 ? <View style={styles.dividerFull} /> : null}
-                <Text style={styles.dayLabel}>{group.label}</Text>
-                {group.entries.map((entry, index) => {
-                  const active = entry.active;
-                  // Active or logged out: any login the server knows can be picked.
-                  const pickable = selectMode && entry.serverId !== null;
-                  const checked = entry.serverId !== null && selected.includes(entry.serverId);
-                  return (
-                    <View key={entry.key}>
-                      {index > 0 ? <View style={styles.divider} /> : null}
-                      <Pressable
-                        style={({ pressed }) => [styles.row, pressed && pickable && styles.pressed]}
-                        onPress={pickable ? () => toggle(entry.serverId as number) : undefined}
-                        disabled={!pickable}
-                        accessibilityRole={pickable ? 'checkbox' : undefined}
-                        accessibilityState={pickable ? { checked } : undefined}
-                        accessibilityLabel={`${entry.deviceName}, ${group.label} ${loginClock(entry.loggedInAt)}, ${entry.location ?? 'location unknown'}, ${active ? 'active' : 'logged out'}`}>
-                        {selectMode ? (
-                          <MaterialIcons
-                            name={checked ? 'check-box' : 'check-box-outline-blank'}
-                            size={24}
-                            color={checked ? colors.danger : colors.textMuted}
-                            style={styles.check}
-                          />
-                        ) : null}
-                        <View style={[styles.badge, { backgroundColor: `${colors.textMuted}1F` }]}>
-                          <MaterialIcons name={DEVICE_ICON[entry.deviceType]} size={20} color={colors.textMuted} />
-                        </View>
-                        <View style={styles.rowText}>
-                          <Text style={styles.rowTitle} numberOfLines={1}>
-                            {entry.current ? `${entry.deviceName} · ${thisDeviceWord}` : entry.deviceName}
-                          </Text>
-                          <Text style={styles.rowSub} numberOfLines={1}>
-                            {entry.loggedOutAt
-                              ? `${loginClock(entry.loggedInAt)} – ${loginClock(entry.loggedOutAt)}`
-                              : `Logged in at ${loginClock(entry.loggedInAt)}`}
-                          </Text>
-                          {/* The city that phone allowed after login; none: "Location unknown". */}
-                          <View style={styles.locationRow}>
-                            <MaterialIcons
-                              name={entry.location ? 'place' : 'location-off'}
-                              size={13}
-                              color={colors.textMuted}
-                            />
-                            <Text style={styles.locationText} numberOfLines={1}>
-                              {entry.location ?? 'Location unknown'}
-                            </Text>
-                          </View>
-                        </View>
-                        <Text style={[styles.pill, active ? styles.pillActive : styles.pillEnded]}>
-                          {active ? 'Active' : 'Logged out'}
-                        </Text>
-                      </Pressable>
-                    </View>
-                  );
-                })}
+            ) : null}
+
+            {pastLogins.length === 0 ? (
+              // Centred in the sheet, a faded clock as on the other empty pages.
+              <View style={styles.sheetEmpty}>
+                <View style={styles.watermark} importantForAccessibility="no-hide-descendants">
+                  <MaterialIcons name="history" size={64} color={colors.textMuted} />
+                </View>
+                <Text style={styles.rowTitle}>No past logins yet</Text>
+                <Text style={styles.sheetEmptySub}>Logins that end show up here.</Text>
               </View>
-            ))
-          )}
-        </View>
-        {selectMode ? (
-          <Pressable
-            style={({ pressed }) => [
-              styles.dangerButton,
-              (selected.length === 0 || working) && styles.disabled,
-              pressed && styles.pressed,
-            ]}
-            onPress={() => setConfirmLogins(selected)}
-            disabled={selected.length === 0 || working}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: selected.length === 0 || working, busy: working }}
-            accessibilityLabel={
-              selectedHasActive ? `Log out and delete ${selected.length} logins` : `Delete ${selected.length} logins`
-            }>
-            {working ? (
-              <ActivityIndicator color={colors.onPrimary} />
             ) : (
-              <Text style={styles.dangerButtonText}>
-                {selectedHasActive ? `Log out & delete (${selected.length})` : `Delete (${selected.length})`}
-              </Text>
+              <ScrollView style={styles.historyScroll} showsVerticalScrollIndicator={false}>
+                {/* Each day its own card under its heading: TODAY / YESTERDAY / the date. */}
+                {groupByDay(pastLogins).map((group) => (
+                  <View key={group.label} style={styles.dayGroup}>
+                    <Text style={styles.dayHeading} accessibilityRole="header">
+                      {group.label.toUpperCase()}
+                    </Text>
+                    <View style={styles.list}>
+                      {group.entries.map((entry, index) => {
+                        const pickable = selectMode && entry.serverId !== null;
+                        const checked = entry.serverId !== null && selected.includes(entry.serverId);
+                        const time = entry.loggedOutAt
+                          ? `${loginClock(entry.loggedInAt)} – ${loginClock(entry.loggedOutAt)}`
+                          : `Logged in at ${loginClock(entry.loggedInAt)}`;
+                        const length = loginLength(entry.loggedInAt, entry.loggedOutAt);
+                        return (
+                          <View key={entry.key}>
+                            {index > 0 ? <View style={styles.divider} /> : null}
+                            <Pressable
+                              style={({ pressed }) => [
+                                styles.row,
+                                checked && { backgroundColor: `${colors.danger}12` },
+                                pressed && pickable && styles.pressed,
+                              ]}
+                              onPress={pickable ? () => toggle(entry.serverId as number) : undefined}
+                              disabled={!pickable}
+                              accessibilityRole={pickable ? 'checkbox' : undefined}
+                              accessibilityState={pickable ? { checked } : undefined}
+                              accessibilityLabel={`${entry.deviceName}, ${group.label} ${time}${length ? `, ${length}` : ''}, ${entry.location ?? 'location unknown'}, logged out`}>
+                              {selectMode ? (
+                                <MaterialIcons
+                                  name={checked ? 'check-box' : 'check-box-outline-blank'}
+                                  size={24}
+                                  color={checked ? colors.danger : colors.textMuted}
+                                  style={styles.check}
+                                />
+                              ) : null}
+                              {renderLoginText(entry, time, false)}
+                              {/* How long that login lasted (every row here is logged out). */}
+                              <View style={styles.lengthChip}>
+                                <MaterialIcons name="schedule" size={12} color={colors.textMuted} />
+                                <Text style={styles.lengthText}>{length ?? 'Ended'}</Text>
+                              </View>
+                            </Pressable>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
             )}
-          </Pressable>
-        ) : null}
-        <Text style={styles.hint}>
-          {phoneOnly ? 'Only your logins on this phone are shown.' : 'Your logins on all your phones.'}
-        </Text>
-      </ScrollView>
+            {selectMode ? (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.dangerButton,
+                  (selected.length === 0 || working) && styles.disabled,
+                  pressed && styles.pressed,
+                ]}
+                // The sheet slides away first, then "Delete these logins?" asks.
+                onPress={() => {
+                  const ids = selected;
+                  closeThen(() => {
+                    setHistoryOpen(false);
+                    setConfirmLogins(ids);
+                  });
+                }}
+                disabled={selected.length === 0 || working}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: selected.length === 0 || working, busy: working }}
+                accessibilityLabel={`Delete ${selected.length} logins`}>
+                {working ? (
+                  <ActivityIndicator color={colors.onPrimary} />
+                ) : (
+                  <Text style={styles.dangerButtonText}>{`Delete (${selected.length})`}</Text>
+                )}
+              </Pressable>
+            ) : null}
+          </View>
+        )}
+      />
       <ConfirmModal
         visible={confirmVisible}
         title="Log out?"
@@ -433,7 +597,9 @@ export const LoginActivityScreen: React.FC = () => {
         visible={confirmLogins !== null}
         title={
           confirmHasActive
-            ? 'Log out and delete?'
+            ? confirmRows.length === 1
+              ? 'Log out this device?'
+              : 'Log out all other devices?'
             : confirmRows.length === 1
               ? 'Delete this login?'
               : 'Delete these logins?'
@@ -441,13 +607,13 @@ export const LoginActivityScreen: React.FC = () => {
         message={
           confirmHasActive
             ? confirmRows.length === 1
-              ? `${confirmRows[0].deviceName}${confirmHasCurrent ? ' (this phone)' : ''} will be logged out and removed from your history.`
-              : `Active ones are logged out first, then all ${confirmRows.length} are removed from your history${confirmHasCurrent ? ', this phone too' : ''}.`
+              ? `${confirmRows[0].deviceName} will be logged out and removed from your history. You stay logged in on this phone.`
+              : `${confirmRows.length} devices will be logged out and removed from your history. You stay logged in on this phone.`
             : confirmRows.length === 1
               ? `${confirmRows[0].deviceName} is removed from your history.`
               : `${confirmRows.length} logins are removed from your history.`
         }
-        confirmLabel={confirmHasActive ? 'Log out & delete' : 'Delete'}
+        confirmLabel={confirmHasActive ? 'Log out' : 'Delete'}
         onCancel={() => setConfirmLogins(null)}
         onConfirm={() => confirmLogins && runLogoutLogins(confirmLogins)}
       />
@@ -460,6 +626,85 @@ export default LoginActivityScreen;
 // Cards and rows as on Security / My account.
 const makeStyles = (colors: ThemeColors) => ({
   container: { flex: 1, backgroundColor: colors.background },
+  // Header ⋮ (as on My account): opens HISTORY.
+  moreButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  morePressed: { backgroundColor: colors.purpleLightBg },
+  // The History sheet's list: the space left under the title (and above Delete in select mode).
+  historyScroll: { flex: 1 },
+  // The History sheet: icon + title + line, Select pill on the right.
+  sheetHeader: { flexDirection: 'row' as const, alignItems: 'center' as const, marginBottom: 14 },
+  sheetIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  sheetHeaderText: { flex: 1, minWidth: 0, marginHorizontal: 12 },
+  // The same size as the other sheets' titles.
+  sheetTitle: { ...theme.typography.cardTitle, color: colors.textDark },
+  sheetSub: { ...theme.typography.caption, color: colors.textMuted, marginTop: 2 },
+  selectPill: {
+    minHeight: 34,
+    paddingHorizontal: 16,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  selectPillOn: { borderColor: colors.borderLight, backgroundColor: colors.pillBg },
+  selectPillText: { ...theme.typography.badge, fontSize: 13, color: colors.primary },
+  selectPillTextOn: { color: colors.textDark },
+  // Select mode: Select all + "N selected", a bar above the list.
+  selectAllBar: {
+    minHeight: 50,
+    paddingHorizontal: 16,
+    marginBottom: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    backgroundColor: colors.cardBg,
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+  },
+  flexText: { flex: 1 },
+  selectedCount: { ...theme.typography.badge, color: colors.danger },
+  // One card per day, its heading above it (as on Notifications).
+  dayGroup: { marginBottom: 14 },
+  dayHeading: {
+    ...theme.typography.caption,
+    color: colors.textMuted,
+    letterSpacing: 0.8,
+    marginBottom: 6,
+    marginLeft: 4,
+  },
+  // How long the login lasted, a small grey chip.
+  lengthChip: {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: `${colors.textMuted}1F`,
+  },
+  lengthText: { ...theme.typography.badge, fontSize: 12, color: colors.textMuted },
+  // Nothing yet: centred in the sheet's fixed height.
+  sheetEmpty: {
+    flex: 1,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    paddingBottom: 24,
+  },
+  watermark: { opacity: 0.25, marginBottom: 12 },
+  sheetEmptySub: { ...theme.typography.body, color: colors.textMuted, marginTop: 6, textAlign: 'center' as const },
   // The bottom space comes from useContentBottomSpace (follows the mini player).
   content: { paddingHorizontal: 20, paddingTop: 16 },
   sectionLabel: {
@@ -504,15 +749,6 @@ const makeStyles = (colors: ThemeColors) => ({
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
   },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.purpleLightBg,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-  },
-  avatarText: { fontSize: 18, fontWeight: 'bold' as const, color: colors.primary },
   badge: {
     width: 40,
     height: 40,
@@ -527,30 +763,35 @@ const makeStyles = (colors: ThemeColors) => ({
   // 📍 City under a login's time (or "Location unknown").
   locationRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 3, marginTop: 2 },
   locationText: { ...theme.typography.caption, color: colors.textMuted, flexShrink: 1 },
-  logoutText: { ...theme.typography.section, color: colors.danger },
-  dayLabel: {
-    ...theme.typography.badge,
-    color: colors.textMuted,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 2,
+  // Log out: a red outlined pill.
+  logoutPill: {
+    minHeight: 32,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.danger,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
+  logoutPillText: { ...theme.typography.badge, fontSize: 13, color: colors.danger },
+  // A section's title with its count chip.
+  sectionTitle: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 },
+  countChip: {
+    minWidth: 22,
+    height: 20,
+    paddingHorizontal: 7,
+    borderRadius: 10,
+    backgroundColor: `${colors.primary}1F`,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  },
+  countChipText: { ...theme.typography.badge, fontSize: 12, lineHeight: 16, color: colors.primary },
   // Under the 40 px badge: starts where the text does (16 + 40 + 12).
   divider: { height: 1, backgroundColor: colors.borderLight, marginLeft: 68 },
-  dividerFull: { height: 1, backgroundColor: colors.borderLight },
-  pill: {
-    ...theme.typography.badge,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
-    overflow: 'hidden' as const,
-  },
-  pillActive: { color: colors.success, backgroundColor: `${colors.success}1F` },
-  pillEnded: { color: colors.textMuted, backgroundColor: `${colors.textMuted}1F` },
   empty: { ...theme.typography.body, color: colors.textMuted, padding: 16, textAlign: 'center' as const },
   hint: { ...theme.typography.caption, color: colors.textMuted, marginTop: 8, marginLeft: 4 },
   offlineNote: { ...theme.typography.caption, color: colors.textMuted, marginBottom: 8, marginLeft: 4 },
-  // RECENT LOGINS with Select on the right.
+  // HISTORY with Select on the right.
   sectionRow: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -558,8 +799,6 @@ const makeStyles = (colors: ThemeColors) => ({
     marginBottom: 8,
   },
   sectionLabelInRow: { marginTop: 0, marginBottom: 0 },
-  sectionAction: { ...theme.typography.section, color: colors.primary, paddingHorizontal: 4 },
-  selectAllRow: { minHeight: 52 },
   check: { marginRight: 12 },
   pressed: { opacity: 0.6 },
   dangerButton: {

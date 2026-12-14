@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from './AuthContext';
 import { router, usePathname } from 'expo-router';
-import { Child, CreateStoryInput, RootScreen, Story, StoryLanguage, Voice } from '../Types';
+import { Category, Child, CreateStoryInput, RootScreen, Story, StoryLanguage, Voice } from '../Types';
 import { storyLanguage } from '../Data/albums';
 import { useStoryPlayer } from '../hooks/useStoryPlayer';
 import { resetProgress, setStoryProgress, store } from '../store';
@@ -60,6 +60,16 @@ type AppContextType = {
   /** Album being played: Next, Previous and auto-next stay in its language. null = all stories. */
   activeAlbum: StoryLanguage | null;
   playFromAlbum: (language: StoryLanguage, story: Story) => void;
+  /** Story mood being played (Albums → Mood): only its stories play, in every language.
+   * null = every mood. Cleared like the album when a story starts from All stories. */
+  activeMood: Category | null;
+  /** Plays a story from Albums → Mood: Next, Previous and auto-next stay in its mood
+   * (null = All stories). Leaves the album, like an album leaves the mood. */
+  playInMood: (mood: Category | null, story: Story) => void;
+  /** The list being played (album and mood applied): what Next, auto-next and Up next follow. */
+  playQueue: Story[];
+  /** Plays a story of the list being played, keeping its album and mood (Up next). */
+  playInQueue: (story: Story) => void;
   /** The home screen widget played this story with Suno closed: the app goes on with it here
    * (playing or paused, in its album), on the screen that is open. */
   continueFromWidget: (story: Story, album: StoryLanguage | null, playing: boolean) => void;
@@ -94,6 +104,10 @@ type AppContextType = {
   openNarratorPicker: (storyId: string) => void;
   /** Where Sleep timer's back goes: Now Playing when opened from its â‹® menu, else Profile. */
   sleepTimerReturn: RootScreen;
+  /** Where Login activity's back goes: Privacy when opened from there, else Security. */
+  loginActivityReturn: RootScreen;
+  /** Where these pages' back goes (← and Android Back): the page they were opened from. */
+  backTargets: BackTargets;
   createNewStory: (input: CreateStoryInput) => Promise<void>;
 };
 
@@ -152,12 +166,41 @@ const withoutProgress = (changes?: Partial<Story>): Partial<Story> => {
   return rest;
 };
 
+/** Pages opened from more than one place, and where their back goes. */
+export type BackTargets = {
+  /** Profile or About. */
+  Privacy: RootScreen;
+  /** Privacy (Manage recordings), else Home. The narrator picker goes to Now Playing instead. */
+  Voices: RootScreen;
+  /** Privacy (Delete my data), else My account. */
+  AccountManagement: RootScreen;
+};
+
+const DEFAULT_BACK_TARGETS: BackTargets = { Privacy: 'Profile', Voices: 'Home', AccountManagement: 'Account' };
+
+/** Where `screen`'s back should go when it is opened from `from`. Null: coming back to it from a
+ * page under it (Add voice, Login activity, Deactivate / Delete…), so the earlier one stays. */
+const backTargetFor = (screen: keyof BackTargets, from: RootScreen): RootScreen | null => {
+  switch (screen) {
+    case 'Privacy':
+      return from === 'About' || from === 'Profile' ? from : null;
+    case 'Voices':
+      if (from === 'AddVoice') return null;
+      return from === 'Privacy' ? 'Privacy' : 'Home';
+    case 'AccountManagement':
+      if (from === 'DeactivateAccount' || from === 'DeleteAccount') return null;
+      return from === 'Privacy' ? 'Privacy' : 'Account';
+  }
+};
+
+// The 5 tabs share '/' (a swipe slides between them, see TabPager): a tab change only changes
+// currentScreen, no route change.
 const screenRoutes: Record<RootScreen, string> = {
   Home: '/',
-  Search: '/Screen/SearchPage',
-  Voices: '/Screen/VoicePage',
-  Create: '/Screen/CreateStoryPage',
-  Profile: '/Screen/ProfilePage',
+  Search: '/',
+  Voices: '/',
+  Create: '/',
+  Profile: '/',
   NowPlaying: '/Screen/NowPlay',
   AddVoice: '/Screen/AddVoicePage',
   Favorites: '/Screen/FavoritesPage',
@@ -165,11 +208,12 @@ const screenRoutes: Record<RootScreen, string> = {
   Albums: '/Screen/AlbumsPage',
   SleepTimer: '/Screen/SleepTimerPage',
   Appearance: '/Screen/AppearancePage',
-  GenerationLoader: '/Screen/CreateStoryPage',
+  GenerationLoader: '/',
   Login: '/Screen/LoginPage',
   Signup: '/Screen/SignupPage',
   VerifyOtp: '/Screen/VerifyOtpPage',
   ForgotPassword: '/Screen/ForgotPasswordPage',
+  VerifyResetCode: '/Screen/VerifyResetCodePage',
   ResetPassword: '/Screen/ResetPasswordPage',
   Account: '/Screen/AccountPage',
   AccountEdit: '/Screen/AccountEditPage',
@@ -238,6 +282,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [pathname]);
 
   const [sleepTimerReturn, setSleepTimerReturn] = useState<RootScreen>('Profile');
+  const [loginActivityReturn, setLoginActivityReturn] = useState<RootScreen>('Security');
+  const [backTargets, setBackTargets] = useState<BackTargets>(DEFAULT_BACK_TARGETS);
 
   const navigateToScreen = (screen: RootScreen) => {
     if (screen !== 'Voices' && screen !== 'AddVoice') {
@@ -246,6 +292,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Sleep timer goes back where it was opened from: Now Playing's â‹® menu, or Profile.
     if (screen === 'SleepTimer' && currentScreen !== 'SleepTimer') {
       setSleepTimerReturn(currentScreen === 'NowPlaying' ? 'NowPlaying' : 'Profile');
+    }
+    // Login activity goes back where it was opened from: Privacy, or Security.
+    if (screen === 'LoginActivity' && currentScreen !== 'LoginActivity') {
+      setLoginActivityReturn(currentScreen === 'Privacy' ? 'Privacy' : 'Security');
+    }
+    // Privacy, Voices and Account management go back where they were opened from.
+    if (screen in DEFAULT_BACK_TARGETS && screen !== currentScreen) {
+      const page = screen as keyof BackTargets;
+      const target = backTargetFor(page, currentScreen);
+      if (target && backTargets[page] !== target) setBackTargets((targets) => ({ ...targets, [page]: target }));
     }
     setCurrentScreenState(screen);
     const route = screenRoutes[screen];
@@ -261,15 +317,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const [activeAlbum, setActiveAlbum] = useState<StoryLanguage | null>(null);
-  // The player's playlist: next / previous / auto-next and the next-story prefetch walk this list.
-  const queue = activeAlbum
+  const [activeMood, setActiveMood] = useState<Category | null>(null);
+  const albumStories = activeAlbum
     ? stories.filter((story) => storyLanguage(story) === activeAlbum)
     : stories;
+  // The player's playlist: next / previous / auto-next and the next-story prefetch walk this list.
+  const queue = activeMood
+    ? albumStories.filter((story) => story.category === activeMood)
+    : albumStories;
 
   useEffect(() => {
     // Its last story was deleted: back to all stories.
-    if (activeAlbum && queue.length === 0) setActiveAlbum(null);
-  }, [activeAlbum, queue.length]);
+    if (activeAlbum && albumStories.length === 0) setActiveAlbum(null);
+  }, [activeAlbum, albumStories.length]);
+
+  useEffect(() => {
+    // The mood's last story (in this album) was deleted: back to every mood.
+    if (activeMood && queue.length === 0) setActiveMood(null);
+  }, [activeMood, queue.length]);
 
   const {
     activeStory,
@@ -760,21 +825,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       syncDefaultVoice(input.narratorId);
     }
     setActiveAlbum(null);
+    setActiveMood(null);
     playStory(newStory, true);
   };
 
   const playInAllStories = (story: Story, autoPlay?: boolean) => {
     setActiveAlbum(null);
+    setActiveMood(null);
     playStory(story, autoPlay);
+  };
+
+  const playInQueue = (story: Story) => playStory(story, true);
+
+  const playInMood = (mood: Category | null, story: Story) => {
+    setActiveAlbum(null);
+    setActiveMood(mood);
+    playStory(story, true);
+  };
+
+  // A story of another mood, started from an album or the widget, leaves the mood: the list being
+  // played always holds the story playing.
+  const keepMoodFor = (story: Story) => {
+    if (activeMood && story.category !== activeMood) setActiveMood(null);
   };
 
   const playFromAlbum = (language: StoryLanguage, story: Story) => {
     setActiveAlbum(language);
+    keepMoodFor(story);
     playStory(story, true);
   };
 
   const continueFromWidget = (story: Story, album: StoryLanguage | null, playing: boolean) => {
     setActiveAlbum(album);
+    keepMoodFor(story);
     // Not opening Now Playing: the user opened Suno themselves, on whatever screen.
     playStory(story, playing, false);
   };
@@ -807,6 +890,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         playStory: playInAllStories,
         activeAlbum,
         playFromAlbum,
+        activeMood,
+        playInMood,
+        playQueue: queue,
+        playInQueue,
         continueFromWidget,
         togglePlayPause,
         pausePlayback,
@@ -827,6 +914,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         narratorPickerStoryId,
         connection,
         sleepTimerReturn,
+        loginActivityReturn,
+        backTargets,
         openNarratorPicker,
         createNewStory,
       }}

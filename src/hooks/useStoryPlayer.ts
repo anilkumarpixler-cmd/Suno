@@ -1377,6 +1377,14 @@ export const useStoryPlayer = ({
       shouldPlayRef.current = false;
       setIsPlaying(false);
     } else if (nativePlaying && !shouldPlayRef.current) {
+      // The status may be from before our own pause (handled late, past the settle window):
+      // trusted only if the player really plays right now. Otherwise the app flipped back to
+      // "playing" over a silent player, and the next lock-screen taps were read the wrong way.
+      try {
+        if (!player.playing || player.isBuffering) return;
+      } catch {
+        return;
+      }
       shouldPlayRef.current = true;
       setIsPlaying(true);
     }
@@ -1543,12 +1551,17 @@ export const useStoryPlayer = ({
     if (isFocusCommand && source !== 'device' && source !== 'preparing') return;
 
     switch (command.action) {
+      // The card shows the result at once (showPlaying): togglePlayPause sets the play intent
+      // before its first await. Waiting for React's redraw left the old button up, so a second
+      // quick tap sent the same command again and was ignored.
       case 'play':
         if (!isStoryPlaying()) void togglePlayPause();
+        showCardPlaying(shouldPlayRef.current);
         return;
       case 'pause':
         if (source === 'preparing') pausePlayback();
         else if (isStoryPlaying()) void togglePlayPause();
+        showCardPlaying(shouldPlayRef.current);
         return;
       case 'seekTo':
         seekTo(command.positionMs / 1000);
@@ -1573,7 +1586,7 @@ export const useStoryPlayer = ({
   // Android card for every source: a native MediaSession that only mirrors state. It starts on
   // Play (app in foreground) and stays up while a cloned voice prepares, so it never has to
   // start a foreground service from the background (Android 12+ rejects that).
-  useDeviceMediaSession({
+  const { showPlaying: showCardPlaying } = useDeviceMediaSession({
     active: Boolean(activeStory) && playbackSource !== 'idle',
     story: activeStory,
     narratorName: activeStory ? playingNarrator?.name : undefined,
@@ -1581,6 +1594,8 @@ export const useStoryPlayer = ({
     // every buffer and between stories (the card flickered). Native pauses (another app took
     // the audio) still reach it through the status sync below.
     isPlaying: playbackSource !== 'idle' && isPlaying,
+    // Starting, or waiting for the next chunk: "Preparing …" with the bar still (as the widget).
+    preparing: isPreparingNow,
     // Position and length: read from the store by the hook itself (no redraw per tick here).
     currentStoryId: () => storyRef.current?.id,
     speed: playbackSpeed,

@@ -6,6 +6,7 @@ import { TopSafeView } from '@/components/Common/TopSafeView';
 import { Header } from '@/components/Common/header';
 import { StoryCard } from '@/components/Common/Home/StoryCart';
 import { BouncingDots } from '@/components/Common/BouncingDots';
+import { useTabState } from '@/components/Common/TabPager';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
 import { albumLabel, storyLanguage } from '@/Data/albums';
@@ -68,6 +69,14 @@ export const SearchScreen: React.FC = () => {
   const [query, setQuery] = useState('');
   const inputRef = useRef<TextInput>(null);
   const [history, setHistory] = useState<string[]>([]);
+  // Search is also built next to Home and Voices: the keyboard opens once Search is the tab shown
+  // after a tab tap (not after a swipe: it pushed the page up on every swipe through), and closes
+  // when a swipe or tap leaves it.
+  const { active: tabActive, bySwipe } = useTabState();
+  useEffect(() => {
+    if (!tabActive) inputRef.current?.blur();
+    else if (!bySwipe) inputRef.current?.focus();
+  }, [tabActive]);
   const { user } = useAuth();
   const userId = user?.id ?? null;
 
@@ -150,7 +159,6 @@ export const SearchScreen: React.FC = () => {
           placeholder="Search titles, names or a language"
           placeholderTextColor={colors.placeholder}
           selectionColor={colors.primary}
-          autoFocus
           autoCorrect={false}
           returnKeyType="search"
           onSubmitEditing={rememberQuery}

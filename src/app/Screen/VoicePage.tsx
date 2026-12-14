@@ -125,6 +125,7 @@ export const FamilyVoicesScreen: React.FC = () => {
     deleteVoice,
     narratorPickerStoryId,
     selectNarrator,
+    backTargets,
   } = useApp();
   const { gradients, colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
@@ -248,7 +249,8 @@ export const FamilyVoicesScreen: React.FC = () => {
       <View style={styles.header}>
         <Pressable
           style={styles.backButton}
-          onPress={() => setCurrentScreen(isPicker ? 'NowPlaying' : 'Home')}
+          // The picker goes back to Now Playing; else where Voices was opened from (Privacy, or Home).
+          onPress={() => setCurrentScreen(isPicker ? 'NowPlaying' : backTargets.Voices)}
           accessibilityRole="button"
           accessibilityLabel="Go back">
           <MaterialIcons name="chevron-left" size={32} color={colors.textDark} />

@@ -46,13 +46,18 @@ const ActionCard: React.FC<{
 /** My account → Account management: Deactivate account and Delete account, each its own page. */
 export const AccountManagementScreen: React.FC = () => {
   const bottomSpace = useContentBottomSpace();
-  const { setCurrentScreen } = useApp();
+  const { setCurrentScreen, backTargets } = useApp();
   const styles = useThemedStyles(makeStyles);
   const { colors } = useAppTheme();
 
   return (
     <SafeAreaView style={styles.container}>
-      <Header title="Account management" showBack onBack={() => setCurrentScreen('Account')} />
+      {/* Back where it was opened from: My account, or Privacy (Delete my data). */}
+      <Header
+        title="Account management"
+        showBack
+        onBack={() => setCurrentScreen(backTargets.AccountManagement)}
+      />
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: bottomSpace }]}
         showsVerticalScrollIndicator={false}>

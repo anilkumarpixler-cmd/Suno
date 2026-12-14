@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,9 @@ import {
   PanResponder,
   Share,
   useWindowDimensions,
+  BackHandler,
+  Pressable,
+  StyleSheet,
 } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -20,7 +23,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PLAYBACK_SPEEDS } from '@/hooks/useStoryPlayer';
 import { NarratorCard } from '@/components/Common/NarratorCard';
 import { StoryArt } from '@/components/Common/StoryArt';
-import { albumLabel, storyLanguage } from '@/Data/albums';
+import { albumLabel } from '@/Data/albums';
 import { PlayerMenuSheet } from '@/modal/playerMenuSheet';
 import { getRecentPlays } from '@/storage/recentPlays';
 import { shareFooter } from '@/constants/appInfo';
@@ -55,9 +58,8 @@ export const NowPlayingScreen: React.FC = () => {
     shuffleOrder,
     activeAlbum,
     sleepMode,
-    stories,
-    playStory,
-    playFromAlbum,
+    playQueue,
+    playInQueue,
   } = useApp();
   // The playback clock (Redux): this screen redraws on its ticks, the rest of the app doesn't.
   const currentTime = useAppSelector((state) => state.playback.currentTime);
@@ -65,9 +67,43 @@ export const NowPlayingScreen: React.FC = () => {
   const { gradients, colors } = useAppTheme();
   const styles = useThemedStyles(makeStyles);
   // Landscape: a smaller artwork so the title and controls stay in view on the short screen.
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const artSize = Math.min(220, Math.round(windowHeight * 0.4));
+  // The speed menu: drawn on this page (no separate window, so nothing flickers), in a layer over
+  // the whole page with an invisible catcher behind it: a tap outside the menu or Back closes it.
   const [speedOpen, setSpeedOpen] = useState(false);
+  const speedButtonRef = useRef<View>(null);
+  const speedLayerRef = useRef<View>(null);
+  // The menu's place in that layer: just above the speed button, right edges lined up.
+  const [speedAnchor, setSpeedAnchor] = useState<{ bottom: number; right: number } | null>(null);
+  const closeSpeed = () => setSpeedOpen(false);
+  const openSpeed = () => {
+    const button = speedButtonRef.current;
+    const layer = speedLayerRef.current;
+    if (!button || !layer) return;
+    layer.measureInWindow((layerX, layerY, layerWidth, layerHeight) => {
+      button.measureInWindow((x, y, width) => {
+        setSpeedAnchor({
+          bottom: layerHeight - (y - layerY) + 4,
+          right: layerWidth - (x - layerX + width) - 4,
+        });
+        setSpeedOpen(true);
+      });
+    });
+  };
+  // Turned or resized while open: the button moved, so the menu closes instead of floating apart.
+  useEffect(() => {
+    setSpeedOpen(false);
+  }, [windowWidth, windowHeight]);
+  // Back closes the open menu first (and stays on Now Playing).
+  useEffect(() => {
+    if (!speedOpen) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setSpeedOpen(false);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [speedOpen]);
   // ⋮ opens a sheet from the bottom (outside tap / Back close it).
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = () => setMenuOpen(false);
@@ -122,10 +158,8 @@ export const NowPlayingScreen: React.FC = () => {
   if (!activeStory) return null;
 
   const speedLabel = `${playbackSpeed}x`;
-  // The menu's Up next: the stories after this one in the list being played (its album, else all).
-  const playingList = activeAlbum
-    ? stories.filter((story) => storyLanguage(story) === activeAlbum)
-    : stories;
+  // The menu's Up next: the stories after this one in the list being played (album or mood).
+  const playingList = playQueue;
   const playingIndex = playingList.findIndex((story) => story.id === activeStory.id);
   // Shuffle on: the rest of the random round, in the order it will play.
   const shuffledIndex = isShuffle ? shuffleOrder.indexOf(activeStory.id) : -1;
@@ -218,9 +252,8 @@ export const NowPlayingScreen: React.FC = () => {
         onToggleShuffle={toggleShuffle}
         onPlayStory={(story) => {
           closeMenu();
-          // Stays in the album being played, like Next.
-          if (activeAlbum) playFromAlbum(activeAlbum, story);
-          else playStory(story, true);
+          // Stays in the album and mood being played, like Next.
+          playInQueue(story);
         }}
       />
 
@@ -354,41 +387,14 @@ export const NowPlayingScreen: React.FC = () => {
               accessibilityLabel="Next story">
               <MaterialIcons name="skip-next" size={30} color={colors.playerText} />
             </TouchableOpacity>
-            <View style={styles.speedWrap}>
+            <View ref={speedButtonRef} style={styles.speedWrap} collapsable={false}>
               <TouchableOpacity
                 style={styles.ctrlBtn}
-                onPress={() => setSpeedOpen((open) => !open)}
+                onPress={openSpeed}
                 accessibilityRole="button"
                 accessibilityLabel={`Playback speed ${speedLabel}`}>
                 <MaterialIcons name="speed" size={26} color={colors.playerText} />
               </TouchableOpacity>
-              {speedOpen ? (
-                <View style={styles.speedMenu}>
-                  {PLAYBACK_SPEEDS.map((speed) => {
-                    const selected = playbackSpeed === speed;
-                    return (
-                      <TouchableOpacity
-                        key={speed}
-                        style={[styles.speedOption, selected && styles.speedOptionSelected]}
-                        onPress={() => {
-                          setPlaybackSpeed(speed);
-                          setSpeedOpen(false);
-                        }}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        accessibilityLabel={`${speed}x`}>
-                        <Text
-                          style={[
-                            styles.speedOptionText,
-                            selected && styles.speedOptionTextSelected,
-                          ]}>
-                          {speed}x
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              ) : null}
             </View>
           </View>
         </View>
@@ -415,6 +421,47 @@ export const NowPlayingScreen: React.FC = () => {
           </TouchableOpacity>
         </View>
       </ScrollView>
+
+      {/* The speed menu's layer, over the whole page and always there (empty and see-through while
+          closed), so opening only measures and draws: no new window, no flicker. */}
+      <View
+        ref={speedLayerRef}
+        style={StyleSheet.absoluteFill}
+        pointerEvents={speedOpen ? 'auto' : 'none'}
+        collapsable={false}>
+        {speedOpen && speedAnchor ? (
+          <>
+            {/* Invisible: a tap anywhere outside the menu closes it. */}
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={closeSpeed}
+              accessibilityRole="button"
+              accessibilityLabel="Close speed menu"
+            />
+            <View style={[styles.speedMenu, speedAnchor]}>
+              {PLAYBACK_SPEEDS.map((speed) => {
+                const selected = playbackSpeed === speed;
+                return (
+                  <TouchableOpacity
+                    key={speed}
+                    style={[styles.speedOption, selected && styles.speedOptionSelected]}
+                    onPress={() => {
+                      setPlaybackSpeed(speed);
+                      setSpeedOpen(false);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`${speed}x`}>
+                    <Text style={[styles.speedOptionText, selected && styles.speedOptionTextSelected]}>
+                      {speed}x
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </>
+        ) : null}
+      </View>
     </SafeAreaView>
   );
 };
@@ -556,11 +603,9 @@ const makeStyles = (colors: ThemeColors) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
   },
+  // Placed from the speed button's position on screen (bottom / right set where it opens).
   speedMenu: {
     position: 'absolute' as const,
-    bottom: 48,
-    right: -4,
-    zIndex: 4,
     width: 64,
     padding: 6,
     borderRadius: 14,

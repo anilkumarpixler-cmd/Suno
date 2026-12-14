@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { CloseThen, DraggableSheet } from '../components/Common/DraggableSheet';
 import { theme, ThemeColors } from '../Theme/Index';
@@ -35,8 +35,9 @@ type SupportSheetModalProps = {
   /** Kept while the sheet slides away, so its text doesn't vanish mid-slide. */
   sheet: SupportSheet | null;
   onClose: () => void;
-  /** The typed values by field key (trimmed), and the stars (0 without rating). */
-  onSend: (values: Record<string, string>, stars: number) => void;
+  /** The typed values by field key (trimmed), and the stars (0 without rating). Resolves true once
+   * sent: the sheet then closes; false keeps it open with the text (e.g. no internet). */
+  onSend: (values: Record<string, string>, stars: number) => Promise<boolean>;
 };
 
 /** Help & Support: every row's sheet from the bottom (as Switch account), filled in, then sent. */
@@ -45,28 +46,35 @@ export const SupportSheetModal = ({ visible, sheet, onClose, onSend }: SupportSh
   const { colors } = useAppTheme();
   const [values, setValues] = useState<Record<string, string>>({});
   const [stars, setStars] = useState(0);
+  const [sending, setSending] = useState(false);
 
   // Each opening starts empty.
   useEffect(() => {
     if (visible) {
       setValues({});
       setStars(0);
+      setSending(false);
     }
   }, [visible]);
 
   const canSend =
     Boolean(sheet) &&
+    !sending &&
     (!sheet?.rating || stars > 0) &&
     (sheet?.fields ?? []).every((field) => !field.required || (values[field.key] ?? '').trim());
 
-  // Slides the sheet away first, then the email app opens (no one-frame vanish).
+  // Sent to the server first; only once it is saved does the sheet slide away. Not sent: it stays
+  // open with the text, so nothing typed is lost.
   const send = (closeThen: CloseThen) => {
     if (!sheet || !canSend) return;
     const trimmed = Object.fromEntries(
       sheet.fields.map((field) => [field.key, (values[field.key] ?? '').trim()]),
     );
-    const rating = stars;
-    closeThen(() => onSend(trimmed, rating));
+    setSending(true);
+    void onSend(trimmed, stars).then((sent) => {
+      setSending(false);
+      if (sent) closeThen(() => undefined);
+    });
   };
 
   return (
@@ -169,9 +177,16 @@ export const SupportSheetModal = ({ visible, sheet, onClose, onSend }: SupportSh
                     onPress={() => send(closeThen)}
                     disabled={!canSend}
                     accessibilityRole="button"
-                    accessibilityState={{ disabled: !canSend }}
+                    accessibilityState={{ disabled: !canSend, busy: sending }}
                     accessibilityLabel={`Send, ${sheet.title}`}>
-                    <Text style={styles.sendText}>Send</Text>
+                    {sending ? (
+                      <View style={styles.sendingRow}>
+                        <ActivityIndicator color={colors.onPrimary} size="small" />
+                        <Text style={styles.sendText}>Sending…</Text>
+                      </View>
+                    ) : (
+                      <Text style={styles.sendText}>Send</Text>
+                    )}
                   </Pressable>
                 </View>
               </ScrollView>
@@ -251,5 +266,6 @@ const makeStyles = (colors: ThemeColors) => ({
     justifyContent: 'center' as const,
   },
   sendDisabled: { opacity: 0.45 },
+  sendingRow: { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 8 },
   sendText: { ...theme.typography.section, color: colors.onPrimary },
 });

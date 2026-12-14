@@ -95,6 +95,7 @@ export type RootScreen =
   | 'Signup'
   | 'VerifyOtp'
   | 'ForgotPassword'
+  | 'VerifyResetCode'
   | 'ResetPassword'
   | 'Account'
   | 'AccountEdit'

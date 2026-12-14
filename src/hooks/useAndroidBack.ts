@@ -14,6 +14,8 @@ const BACK_TARGET: Record<Exclude<RootScreen, 'Home' | 'Login'>, RootScreen> = {
   VerifyOtp: 'Signup',
   // Signed in (opened from Change password): back there instead (see useAndroidBack).
   ForgotPassword: 'Login',
+  VerifyResetCode: 'ForgotPassword',
+  // Never back to Verify code once the code was verified: straight to Send code.
   ResetPassword: 'ForgotPassword',
   Account: 'Profile',
   AccountEdit: 'Account',
@@ -52,9 +54,17 @@ export const useAndroidBack = (
   sleepTimerReturn: RootScreen = 'Profile',
   /** Signed in: Forgot password was opened from Change password, so Back goes there. */
   signedIn = false,
+  /** Login activity opened from Privacy goes back there (else Security). */
+  loginActivityReturn: RootScreen = 'Security',
+  /** Pages that go back where they were opened from (Privacy, Voices, Account management). */
+  backTargets: Partial<Record<RootScreen, RootScreen>> = {},
 ) => {
+  const backTargetsRef = useRef(backTargets);
+  backTargetsRef.current = backTargets;
   const sleepReturnRef = useRef(sleepTimerReturn);
   sleepReturnRef.current = sleepTimerReturn;
+  const loginActivityReturnRef = useRef(loginActivityReturn);
+  loginActivityReturnRef.current = loginActivityReturn;
   const signedInRef = useRef(signedIn);
   signedInRef.current = signedIn;
   const lastPressRef = useRef(0);
@@ -84,9 +94,11 @@ export const useAndroidBack = (
             ? 'NowPlaying'
             : screen === 'SleepTimer'
               ? sleepReturnRef.current
-              : screen === 'ForgotPassword' && signedInRef.current && !addingAccountRef.current
+              : screen === 'LoginActivity'
+                ? loginActivityReturnRef.current
+                : screen === 'ForgotPassword' && signedInRef.current && !addingAccountRef.current
                 ? 'ChangePassword'
-                : BACK_TARGET[screen];
+                : (backTargetsRef.current[screen] ?? BACK_TARGET[screen]);
         navigateRef.current(target);
         return true;
       }

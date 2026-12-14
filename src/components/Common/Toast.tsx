@@ -55,12 +55,17 @@ const NarratorToast = ({ text1, variant = 'info', icon }: NarratorToastProps) =>
     <View style={styles.toast}>
       {icon && <MaterialIcons name={ICONS[icon].name} size={22} color={ICONS[icon].color} />}
       <Text
+        accessibilityLabel={text1}
         style={[
           styles.toastText,
           variant === 'success' && styles.successText,
           variant === 'error' && styles.errorText,
         ]}>
         {text1}
+        {/* An invisible " ." after the message: the pill is sized to the measured text, and Android
+            can draw the text a few pixels wider than it measured (the phone's own font), so the
+            last word ("updated") wrapped onto a clipped second line. Now this dot is what wraps. */}
+        <Text style={styles.spacer}> .</Text>
       </Text>
     </View>
   );
@@ -83,8 +88,10 @@ export const Toast = () => {
 const makeStyles = (colors: ThemeColors) => ({
   toast: {
     backgroundColor: colors.toastBg,
-    // Pill: fully rounded ends, a little more side room so the text clears the curve.
-    paddingHorizontal: 20,
+    // Pill: fully rounded ends, a little more side room so the text clears the curve. Right side
+    // less by the invisible " ." after the text, so the space looks the same on both sides.
+    paddingLeft: 20,
+    paddingRight: 13,
     paddingVertical: 12,
     borderRadius: 999,
     maxWidth: '90%' as const,
@@ -107,6 +114,8 @@ const makeStyles = (colors: ThemeColors) => ({
     // Wraps beside the icon instead of pushing past the toast's max width.
     flexShrink: 1,
   },
+  // The invisible " ." after the message (takes space, never seen).
+  spacer: { color: 'transparent' },
   successText: { color: colors.success },
   errorText: { color: colors.danger },
 });

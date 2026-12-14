@@ -1,9 +1,8 @@
 import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
-import React, { useCallback, useState } from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Header } from '@/components/Common/header';
@@ -14,7 +13,13 @@ import { askCameraPermission, AvatarCameraModal, cameraAvailable } from '@/modal
 import { AvatarPhotoSheet } from '@/modal/avatarPhotoSheet';
 import { ProfileCardModal } from '@/modal/profileCardModal';
 import { AuthError } from '@/services/authApi';
-import { askGalleryPermission, galleryAvailable, pickAvatarFromGallery } from '@/services/avatarGallery';
+import { AvatarGalleryModal } from '@/modal/avatarGalleryModal';
+import {
+  askGalleryPermission,
+  galleryAvailable,
+  pickAvatarFromGallery,
+  sunoGalleryAvailable,
+} from '@/services/avatarGallery';
 import { ProfileQrModal } from '@/modal/profileQrModal';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
@@ -102,16 +107,8 @@ export const AccountScreen: React.FC = () => {
   // app goes back to Profile, so this page never shows the next person's details.
   const { logoutCurrent, logoutMessage } = useAccountSwitcher();
   const styles = useThemedStyles(makeStyles);
-  const { colors, scheme } = useAppTheme();
+  const { colors } = useAppTheme();
   const { top } = useSafeAreaInsets();
-  // The gradient runs up behind the status bar: its icons turn white while this page shows, and
-  // go back to the theme's when another page opens on top or this one closes.
-  useFocusEffect(
-    useCallback(() => {
-      StatusBar.setStyle('light');
-      return () => StatusBar.setStyle(scheme === 'dark' ? 'light' : 'dark');
-    }, [scheme]),
-  );
   const [logoutVisible, setLogoutVisible] = useState(false);
   // Header ⋮ → Share profile: the share card.
   const [shareVisible, setShareVisible] = useState(false);
@@ -127,6 +124,8 @@ export const AccountScreen: React.FC = () => {
   const [cameraBlockedVisible, setCameraBlockedVisible] = useState(false);
   // Photos refused with "Don't allow" for good: the same Open Settings pop-up for the gallery.
   const [galleryBlockedVisible, setGalleryBlockedVisible] = useState(false);
+  // Suno's own photo grid (Android): only the photos Android allows Suno to see.
+  const [galleryVisible, setGalleryVisible] = useState(false);
   const [uploading, setUploading] = useState(false);
 
   const handleLogout = () => {
@@ -169,6 +168,9 @@ export const AccountScreen: React.FC = () => {
     // Refused for good: Android won't ask again, so offer Suno's page in Settings.
     if (permission === 'blocked') return setGalleryBlockedVisible(true);
     if (permission === 'denied') return showToast('Allow photos to choose a profile photo', 'error');
+    // Android: Suno's grid, so "Select photos" shows only the photos picked there. (The phone's
+    // picker below always shows every photo.)
+    if (sunoGalleryAvailable) return setGalleryVisible(true);
     try {
       const picked = await pickAvatarFromGallery();
       if (picked) savePhoto(picked);
@@ -180,6 +182,10 @@ export const AccountScreen: React.FC = () => {
   return (
     // No top safe area: the gradient fills it (its own padding keeps the header below the status bar).
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
+      {/* The gradient runs up behind the status bar: white icons while this page is on screen.
+          Shown, not set on focus: Edit profile (also purple) shows its own, so going between the
+          two never flips them dark; the app's own style comes back once neither page is left. */}
+      <StatusBar style="light" />
       <ScrollView contentContainerStyle={{ paddingBottom: bottomSpace }} showsVerticalScrollIndicator={false}>
         {/* Full gradient top, edge to edge from the status bar: the header, avatar, name, email and
             Edit profile in white on the theme's accent. */}
@@ -322,6 +328,14 @@ export const AccountScreen: React.FC = () => {
           savePhoto({ uri, type: 'image/jpeg' });
         }}
         onClose={() => setCameraVisible(false)}
+      />
+      <AvatarGalleryModal
+        visible={galleryVisible}
+        onUse={(uri) => {
+          setGalleryVisible(false);
+          savePhoto({ uri, type: 'image/jpeg' });
+        }}
+        onClose={() => setGalleryVisible(false)}
       />
       <ConfirmModal
         visible={cameraBlockedVisible}

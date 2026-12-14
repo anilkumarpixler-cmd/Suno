@@ -3,6 +3,8 @@ import { useContentBottomSpace } from '@/hooks/useContentBottomSpace';
 import { AppState, FlatList, View, ScrollView, Text, TouchableOpacity } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
+import { GestureDetector } from 'react-native-gesture-handler';
+import { useBlockTabSwipe } from '@/components/Common/TabPager';
 import { useApp } from '@/Context/AppContext';
 import { useAuth } from '@/Context/AuthContext';
 import { Header } from '@/components/Common/header';
@@ -59,6 +61,7 @@ const useGreeting = () => {
 export const HomeScreen: React.FC = () => {
   // Ends above the floating mini player while it shows, else a small gap.
   const bottomSpace = useContentBottomSpace();
+  const pillsSwipe = useBlockTabSwipe();
   const {
     child,
     stories,
@@ -202,6 +205,8 @@ export const HomeScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
 
+            {/* A sideways swipe here scrolls the pills; elsewhere on Home it changes the tab. */}
+            <GestureDetector gesture={pillsSwipe}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.pillsScroll}>
               {categories.map((cat) => {
                 const isActive = selectedCategory === cat.label;
@@ -225,6 +230,7 @@ export const HomeScreen: React.FC = () => {
                 );
               })}
             </ScrollView>
+            </GestureDetector>
 
             {showContinue && (
               <View style={styles.section}>

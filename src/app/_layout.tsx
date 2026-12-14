@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
 import { Stack, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import * as SystemUI from 'expo-system-ui';
@@ -10,7 +10,11 @@ import { Provider as ReduxProvider } from 'react-redux';
 import { store } from '@/store';
 import { AppProvider, useApp } from '@/Context/AppContext';
 import { AuthProvider, useAuth } from '@/Context/AuthContext';
-import { listenLoginAlertTaps, registerLoginAlertsTask } from '@/services/loginAlertNotifier';
+import {
+  listenLoginAlertTaps,
+  registerLoginAlertsTask,
+  registerPushToken,
+} from '@/services/loginAlertNotifier';
 import { askLocationAfterLogin } from '@/services/loginLocation';
 import { requestAlertHighlight } from '@/services/alertHighlight';
 import { WelcomeSplash } from '@/components/Auth/WelcomeSplash';
@@ -23,6 +27,7 @@ import { useAndroidBack } from '@/hooks/useAndroidBack';
 import { BOTTOM_GAP, ContentBottomSpaceContext } from '@/hooks/useContentBottomSpace';
 import { usePlayerWidget } from '@/hooks/usePlayerWidget';
 import { useNotificationPermission } from '@/hooks/useNotificationPermission';
+import { useOwnLoginCheck } from '@/hooks/useOwnLoginCheck';
 import { ConfirmModal } from '@/modal/confirmModal';
 import { RootScreen } from '@/Types';
 
@@ -40,12 +45,23 @@ const tabScreens = new Set<RootScreen>(Object.values(tabRoutes));
 
 const authRoutes = ['/Screen/LoginPage', '/Screen/SignupPage', '/Screen/VerifyOtpPage'];
 // Forgot password: signed out from Login, or signed in from Change password (then not sent Home).
-const passwordResetRoutes = ['/Screen/ForgotPasswordPage', '/Screen/ResetPasswordPage'];
+const passwordResetRoutes = [
+  '/Screen/ForgotPasswordPage',
+  '/Screen/VerifyResetCodePage',
+  '/Screen/ResetPasswordPage',
+];
 
 function AppNavigator() {
   const pathname = usePathname();
-  const { currentScreen, setCurrentScreen, narratorPickerStoryId, sleepTimerReturn } = useApp();
-  const { status, welcomeName, clearWelcome, addingAccount, cancelAddAccount } = useAuth();
+  const {
+    currentScreen,
+    setCurrentScreen,
+    narratorPickerStoryId,
+    sleepTimerReturn,
+    loginActivityReturn,
+    backTargets,
+  } = useApp();
+  const { status, user, welcomeName, clearWelcome, addingAccount, cancelAddAccount } = useAuth();
   const onAuthPage = authRoutes.includes(pathname) || passwordResetRoutes.includes(pathname);
   // Signed in on Login / Signup: only while another account is being added from Profile.
   const signedInOnAuthPage =
@@ -80,6 +96,10 @@ function AppNavigator() {
   // Login alerts as Android notifications: Android checks about every 15 minutes, also with Suno
   // closed; a tap on one opens Notifications.
   const signedIn = status === 'signedIn';
+  // Logged out from another phone (Login activity → Log out, "Log out all other devices", "Not my
+  // device", a password change): the Login screen shows within about 5 seconds while Suno is
+  // open, or as soon as it opens.
+  useOwnLoginCheck(signedIn);
   useEffect(() => {
     if (!signedIn) return;
     void registerLoginAlertsTask();
@@ -89,6 +109,18 @@ function AppNavigator() {
       setCurrentScreen('Notifications');
     });
   }, [signedIn]);
+  // Instant login alerts (server push): this phone's push token for the account in use, once the
+  // notification question is over; again for another account after a switch, and when Suno comes
+  // back to the front (notifications may have been turned on in Settings).
+  const userId = user?.id;
+  useEffect(() => {
+    if (!signedInView || !notification.settled || userId === undefined) return;
+    void registerPushToken(userId);
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void registerPushToken(userId);
+    });
+    return () => subscription.remove();
+  }, [signedInView, notification.settled, userId]);
   useAndroidBack(
     currentScreen,
     setCurrentScreen,
@@ -96,28 +128,28 @@ function AppNavigator() {
     addingAccount,
     sleepTimerReturn,
     status === 'signedIn',
+    loginActivityReturn,
+    backTargets,
   );
   // Android home screen Player widget (see src/widget).
   usePlayerWidget();
-  // The tab lights up on the tap itself (currentScreen changes at once), not after the new page is
-  // built (pathname changes then), so a press never looks ignored.
-  const activeScreen = tabScreens.has(currentScreen)
-    ? currentScreen
-    : tabRoutes[pathname] ?? currentScreen;
-  // A press on the tab bar: the new tab swaps in at once (a fade only started once the page was
-  // built, so it felt stuck). Set in the same update as the screen change, cleared once it's on.
-  // Other ways onto a tab (Back from a settings page, Now Playing) keep their fade.
-  const [tabSwitch, setTabSwitch] = useState(false);
-  useEffect(() => {
-    setTabSwitch(false);
-  }, [pathname]);
+  // The tab lights up on the tap or swipe itself (currentScreen changes at once). Leaving the tabs
+  // (Now Playing, a settings page), the last tab stays lit while the bar fades out with the page.
+  const lastTabRef = useRef<RootScreen>('Home');
+  if (tabScreens.has(currentScreen)) lastTabRef.current = currentScreen;
+  const activeScreen = lastTabRef.current;
+  // All 5 tabs live on '/' (src/app/index.tsx): a tab change only changes currentScreen, and the
+  // pages slide there.
   const selectTab = (screen: RootScreen) => {
-    // The tab already shown: nothing changes (and the flag would never be cleared).
-    if (tabRoutes[pathname] === screen) return;
-    setTabSwitch(true);
-    setCurrentScreen(screen);
+    if (screen !== currentScreen) setCurrentScreen(screen);
   };
-  const tabOptions = { animation: tabSwitch ? ('none' as const) : ('fade' as const) };
+  // My account ↔ Edit profile: both have the same purple top, and a fade washed it pale (the page
+  // background showed through both halfway). True only during that change: currentScreen changes
+  // on the tap, the pathname once the new page shows. Every other way in keeps its fade.
+  const accountSwap =
+    (currentScreen === 'AccountEdit' && pathname === '/Screen/AccountPage') ||
+    (currentScreen === 'Account' && pathname === '/Screen/AccountEditPage');
+  const accountOptions = { animation: accountSwap ? ('none' as const) : ('fade' as const) };
   const showBottomNavigation =
     status === 'signedIn' && !redirecting && pathname in tabRoutes && pathname !== '/create';
   const insets = useSafeAreaInsets();
@@ -156,17 +188,15 @@ function AppNavigator() {
             animation: 'fade',
             animationDuration: 200,
           }}>
-          {/* The 5 tab pages: no fade when picked on the tab bar (see tabSwitch). */}
-          <Stack.Screen name="index" options={tabOptions} />
-          <Stack.Screen name="Screen/SearchPage" options={tabOptions} />
-          <Stack.Screen name="Screen/VoicePage" options={tabOptions} />
-          <Stack.Screen name="Screen/CreateStoryPage" options={tabOptions} />
-          {/* Back from Add account (Login): an instant swap like the way in, not a fade over the
-              Login gradient while the tab bar pops in. Still set on the way back; cleared on Profile. */}
-          <Stack.Screen
-            name="Screen/ProfilePage"
-            options={{ animation: addingAccount || tabSwitch ? 'none' : 'fade' }}
-          />
+          {/* The 5 tabs, side by side (TabPager). Back from Add account (Login) to Profile: an
+              instant swap like the way in, not a fade over the Login gradient while the tab bar pops
+              in. Still set on the way back; cleared on Profile. */}
+          <Stack.Screen name="index" options={{ animation: addingAccount ? 'none' : 'fade' }} />
+          {/* The tabs' own routes: no longer used for a tab change (they are all on index). */}
+          <Stack.Screen name="Screen/SearchPage" />
+          <Stack.Screen name="Screen/VoicePage" />
+          <Stack.Screen name="Screen/CreateStoryPage" />
+          <Stack.Screen name="Screen/ProfilePage" />
           <Stack.Screen name="Screen/NowPlay" />
           <Stack.Screen name="Screen/AddVoicePage" />
           <Stack.Screen name="Screen/FavoritesPage" />
@@ -174,8 +204,8 @@ function AppNavigator() {
           <Stack.Screen name="Screen/AlbumsPage" />
           <Stack.Screen name="Screen/SleepTimerPage" />
           <Stack.Screen name="Screen/AppearancePage" />
-          <Stack.Screen name="Screen/AccountPage" />
-          <Stack.Screen name="Screen/AccountEditPage" />
+          <Stack.Screen name="Screen/AccountPage" options={accountOptions} />
+          <Stack.Screen name="Screen/AccountEditPage" options={accountOptions} />
           <Stack.Screen name="Screen/SecurityPage" />
           <Stack.Screen name="Screen/ChangePasswordPage" />
           <Stack.Screen name="Screen/LoginActivityPage" />
@@ -194,6 +224,7 @@ function AppNavigator() {
           <Stack.Screen name="Screen/SignupPage" options={{ animation: 'none' }} />
           <Stack.Screen name="Screen/VerifyOtpPage" options={{ animation: 'none' }} />
           <Stack.Screen name="Screen/ForgotPasswordPage" options={{ animation: 'none' }} />
+          <Stack.Screen name="Screen/VerifyResetCodePage" options={{ animation: 'none' }} />
           <Stack.Screen name="Screen/ResetPasswordPage" options={{ animation: 'none' }} />
         </Stack>
         </ContentBottomSpaceContext.Provider>
