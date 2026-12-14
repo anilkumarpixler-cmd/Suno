@@ -92,5 +92,5 @@ yarn-error.*
 .claude/
 .vscode/
 .cursor/
-./google-services.json
-./suno-story-f6e3c-firebase-adminsdk-1q0x9-7f5b8d6a2e.json
+/google-services.json
+/suno-story-f6e3c-firebase-adminsdk-1q0x9-7f5b8d6a2e.json
